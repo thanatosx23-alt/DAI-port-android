@@ -19,9 +19,14 @@ not this fork's except where repeated below.
 - **Nothing public identifies anyone's private setup** (paths with account names, LAN
   addresses, device serials).
 - No online functionality in the game runtime.
-- Package ids are `dev.dairecompandroid.duo` / `prod.dairecompandroid.duo`; never reuse
-  the Origins app's.
-- Run `python3 tools/dai/test_dai_tools.py` after touching `tools/dai/` or
+- Package ids are `dev.dairecompandroid.duo` / `prod.dairecompandroid.duo` (the inherited
+  app) and `dev.dairecompandroid.assess` (the assessment app, `assess/`); never reuse the
+  Origins app's.
+- `assess/` is plain Java at language level 8 with no lambdas (it is dexed by `dx` when no
+  SDK is present) and compiles against API 23; reach newer platform features by constant.
+  Its `core/` package has no Android imports and is tested on the JVM by
+  `test_dai_tools.py`. Build the APK with `python3 tools/dai/build_assess_apk.py`.
+- Run `python3 tools/dai/test_dai_tools.py` after touching `tools/dai/`, `assess/` or
   `warden_xex.cc`.
 - Bash heredocs mangle backslashes in C++ string literals: edit sources with an editor
   tool or a script file.

@@ -34,9 +34,12 @@ the phases; [`docs/DAI-INVENTORY.md`](docs/DAI-INVENTORY.md) sorts the inherited
 | `tools/dai/inventory.py` | Regenerates `docs/DAI-INVENTORY.md`. |
 | `tools/dai/test_dai_tools.py` | Self-test on synthetic executables and a synthetic disc, no game needed. |
 | `warden_xex.cc` | The inherited loader, now also reading LZX-compressed executables (Origins' is not LZX; many titles are). |
+| `assess/` | **DAI Assess**, an Android app that runs the same assessment on the phone, laid out for the Galaxy Z Fold 5's inner screen in landscape ([`assess/README.md`](assess/README.md)). Build: `python3 tools/dai/build_assess_apk.py`. |
+| `tools/dai/lzx_encode.py` | A small LZX encoder for the tests: streams libmspack decodes, which the app's own decoder must decode identically. |
 
 The Android package ids are `dev.dairecompandroid.duo` (debug) and
 `prod.dairecompandroid.duo` (release), so this never collides with the Origins app.
+The assessment app is `dev.dairecompandroid.assess`.
 
 ## Running the assessment on your disc
 

@@ -36,6 +36,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import xexlib  # noqa: E402
+import lzx_encode  # noqa: E402
 
 try:
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -66,9 +67,13 @@ def aes_cbc_encrypt(key, data):
     return enc.update(data) + enc.finalize()
 
 
-def make_image(ordinals):
-    """A deterministic image: a recognisable pattern, PE-ish start, and import slots."""
-    image = bytearray(hashlib.shake_256(b"dai-selftest").digest(IMAGE_SIZE))
+def make_image(ordinals, structured=False):
+    """A deterministic image with import slots: random bytes (incompressible), or
+    structured, compressible data for the Huffman-coded LZX cases."""
+    if structured:
+        image = bytearray(lzx_encode.test_corpus(IMAGE_SIZE))
+    else:
+        image = bytearray(hashlib.shake_256(b"dai-selftest").digest(IMAGE_SIZE))
     image[0:2] = b"MZ"
     image[0x8000:0x9000] = bytes(0x1000)  # a zero run, for the basic format's gaps
     slots = []
@@ -134,8 +139,11 @@ def xex_lzx_body(stream, chunk=0x1F00, per_block=5):
 
 # ------------------------------------------------------------------ XEX2 container
 
-def build_xex(encrypted, compression, ordinals, corrupt=False):
-    image, slots = make_image(ordinals)
+def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None):
+    """lzx: None for stored LZX blocks, or a dict of lzx_encode.encode() options
+    (window_bits, block_plan, e8_filesize) for a Huffman-coded stream."""
+    image, slots = make_image(ordinals, structured=lzx is not None)
+    window_bits = (lzx or {}).get("window_bits", 16)
 
     if compression == 0:
         body = image
@@ -148,13 +156,14 @@ def build_xex(encrypted, compression, ordinals, corrupt=False):
         for d, z in blocks + [(0, 0)]:
             format_info += struct.pack(">II", d, z)
     else:
-        first_size, first_hash, body = xex_lzx_body(lzx_stored(image))
+        stream = lzx_stored(image) if lzx is None else lzx_encode.encode(image, **lzx)
+        first_size, first_hash, body = xex_lzx_body(stream)
         if corrupt:
             b = bytearray(body)
             b[len(b) // 2] ^= 0xFF
             body = bytes(b)
         format_info = struct.pack(">IHHII", 12 + 4 + 20, 1 if encrypted else 0, 2,
-                                  0x10000, first_size) + first_hash
+                                  1 << window_bits, first_size) + first_hash
 
     if len(body) % 16:
         body += bytes(16 - len(body) % 16)
@@ -316,6 +325,41 @@ class DaiTools(unittest.TestCase):
     def test_aes_basic(self): self.check_variant(True, 1)
     def test_aes_lzx(self): self.check_variant(True, 2)
 
+    def check_lzx(self, encrypted=False, **options):
+        if encrypted and Cipher is None:
+            self.skipTest("python cryptography is not installed")
+        blob, image = build_xex(encrypted, 2, self.ordinals, lzx=options)
+        path = self.write("huff.xex", blob)
+        out = self.dir / "huff.bin"
+        fields, imports = xexlib.load_image(path, image_out=str(out))
+        self.assertEqual(out.read_bytes(), image, "libmspack decoded something else")
+        # Huffman coding must actually have compressed the structured image.
+        self.assertLess(int(fields["data"]), IMAGE_SIZE * 3 // 4)
+        self.assertEqual(len(imports), len(IMPORTS))
+        return blob, image
+
+    V, A, U = lzx_encode.VERBATIM, lzx_encode.ALIGNED, lzx_encode.UNCOMPRESSED
+
+    def test_lzx_huffman_default_plan(self):
+        self.check_lzx()
+
+    def test_lzx_huffman_mixed_blocks(self):
+        # Blocks of every type, starting mid-frame, an odd-sized stored block.
+        self.check_lzx(block_plan=[(self.V, 5000), (self.U, 777), (self.A, 40000),
+                                   (self.U, 32768), (self.V, None)])
+
+    def test_lzx_huffman_small_window_wraps(self):
+        self.check_lzx(window_bits=15)
+
+    def test_lzx_huffman_large_window(self):
+        self.check_lzx(window_bits=21, block_plan=[(self.A, None)])
+
+    def test_lzx_huffman_e8_translation(self):
+        self.check_lzx(e8_filesize=12000000)
+
+    def test_lzx_huffman_encrypted(self):
+        self.check_lzx(encrypted=True, block_plan=[(self.A, 30000), (self.V, None)])
+
     def test_lzx_corrupt_block_is_refused(self):
         blob, _ = build_xex(False, 2, self.ordinals, corrupt=True)
         path = self.write("corrupt.xex", blob)
@@ -362,6 +406,97 @@ class DaiTools(unittest.TestCase):
         # The runtime implements NtAllocateVirtualMemory; the report must say so.
         implemented = text.split("## Implemented", 1)[1]
         self.assertIn("`NtAllocateVirtualMemory`", implemented)
+
+
+class JavaCore(unittest.TestCase):
+    """The assessment app's pure-Java core (assess/), on the desktop JVM, held to the
+    same inputs and the same answers as libmspack, the native loader and the tools."""
+
+    def test_java_core(self):
+        import shutil
+        javac, java = shutil.which("javac"), shutil.which("java")
+        if not javac or not java:
+            self.skipTest("no JDK on PATH")
+        if Cipher is None:
+            self.skipTest("python cryptography is not installed")
+        import assess_assets
+        import import_gap
+        names = xexlib.export_tables()
+        by_name = {(lib, n): o for (lib, o), (n, _k) in names.items()}
+        ordinals = [by_name[(lib, n)] for lib, n, _k in IMPORTS]
+        expected_imports = "\n".join("%s %04X %s" % (lib, o, k)
+                                      for (lib, _n, k), o in zip(IMPORTS, ordinals)) + "\n"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            assets = d / "assets"
+            assess_assets.generate(assets)
+            manifest = []
+            V, A, U = lzx_encode.VERBATIM, lzx_encode.ALIGNED, lzx_encode.UNCOMPRESSED
+            cases = [("plain-%d" % c, False, c, None) for c in (0, 1, 2)]
+            cases += [("aes-%d" % c, True, c, None) for c in (0, 1, 2)]
+            cases += [
+                ("huff-default", False, 2, {}),
+                ("huff-mixed", False, 2, {"block_plan": [(V, 5000), (U, 777), (A, 40000),
+                                                         (U, 32768), (V, None)]}),
+                ("huff-w15", False, 2, {"window_bits": 15}),
+                ("huff-w21", False, 2, {"window_bits": 21, "block_plan": [(A, None)]}),
+                ("huff-e8", False, 2, {"e8_filesize": 12000000}),
+                ("huff-aes", True, 2, {"block_plan": [(A, 30000), (V, None)]}),
+            ]
+            (d / "imports.txt").write_text(expected_imports)
+            for name, enc, comp, lzx in cases:
+                blob, image = build_xex(enc, comp, ordinals, lzx=lzx)
+                # The native loader is the reference: it must agree before Java is asked.
+                (d / (name + ".xex")).write_bytes(blob)
+                (d / (name + ".bin")).write_bytes(image)
+                _f, native = xexlib.load_image(d / (name + ".xex"), image_out=str(d / "n.bin"))
+                self.assertEqual((d / "n.bin").read_bytes(), image, name)
+                manifest.append("xex\t%s.xex\t%s.bin\timports.txt" % (name, name))
+            blob, _ = build_xex(False, 2, ordinals, corrupt=True)
+            (d / "corrupt.xex").write_bytes(blob)
+            manifest.append("xex-error\tcorrupt.xex\t-\tSHA-1")
+
+            # Raw LZX streams, beyond what fits an XEX: long zero runs (pretree code
+            # 18), a stream ending mid-frame, many small blocks.
+            corpus = lzx_encode.test_corpus(0x2A345, seed=b"raw")
+            zeros = bytes(70000) + corpus[:30000] + bytes(5000)
+            raws = [
+                ("raw-many", corpus, 16, [(V, 3000), (A, 2500), (U, 1)] * 20 + [(V, None)]),
+                ("raw-zeros", zeros, 17, None),
+                ("raw-w21", corpus, 21, [(A, None)]),
+            ]
+            for name, data, bits, plan in raws:
+                stream = lzx_encode.encode(data, window_bits=bits, block_plan=plan)
+                (d / (name + ".lzx")).write_bytes(stream)
+                (d / (name + ".bin")).write_bytes(data)
+                manifest.append("lzx\t%s.lzx\t%s.bin\t%d" % (name, name, 1 << bits))
+
+            blob, _ = build_xex(True, 2, ordinals, lzx={})
+            disc = build_disc({"default.xex": blob, "Data/initfs_Xenon": b"\0" * 100,
+                               "Data/layout.toc": b"\0" * 300, "Data/Win32.sb": b"\0" * 5000,
+                               "Data/cas_01.cas": b"\0" * 9000})
+            (d / "disc.iso").write_bytes(disc)
+            functions, variables = import_gap.runtime_provides()
+            implemented = sum(1 for _lib, n, k in IMPORTS
+                              if n in (variables if k == "var" else functions))
+            manifest.append("disc\tdisc.iso\t-\t5;%08X;[Frostbite];%d;%d"
+                            % (TITLE_ID, implemented, len(IMPORTS) - implemented))
+            (d / "manifest.tsv").write_text("\n".join(manifest) + "\n")
+
+            root = xexlib.ROOT / "assess" / "src"
+            sources = sorted(str(p) for p in (root / "main" / "java").rglob("core/*.java"))
+            sources += sorted(str(p) for p in (root / "test" / "java").rglob("*.java"))
+            classes = d / "classes"
+            # Java 8 level: the app is dexed by dx, which reads Java 8 class files.
+            r = subprocess.run([javac, "--release", "8", "-Xlint:-options", "-d", str(classes)]
+                               + sources, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run([java, "-cp", str(classes),
+                                "dev.dairecompandroid.assess.core.CoreSelfTest", str(d), str(assets)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("ALL PASS", r.stdout)
 
 
 if __name__ == "__main__":

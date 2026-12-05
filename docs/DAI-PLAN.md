@@ -7,7 +7,9 @@ measurement once step 0 has been run.
 ## Step 0 - assessment (tools ready, needs a disc)
 
 Run on your own disc(s): `tools/dai/disc_info.py`, `xex_info.py --image`,
-`import_gap.py --compare <Origins>` (README, "Running the assessment"). Record in
+`import_gap.py --compare <Origins>` (README, "Running the assessment").
+Or on the phone, with the DAI Assess app (`assess/`), which asks the same questions
+and shares the answer as Markdown. Record in
 `docs/data/` and in this file:
 
 1. **Identity.** Title ID, media ID, version, which disc holds `default.xex`, and
