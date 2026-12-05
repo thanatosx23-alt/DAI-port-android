@@ -22,7 +22,7 @@ set -uo pipefail
 export MSYS2_ARG_CONV_EXCL='*'
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PKG="${DAO_PACKAGE:-dev.daorecompandroid.duo}"
+PKG="${DAO_PACKAGE:-dev.dairecompandroid.duo}"
 ACTIVITY="${DAO_ACTIVITY:-.GameActivity}"
 MAIN_DISPLAY=0
 DECK_DISPLAY="${DAO_DECK_DISPLAY:-4}"

@@ -7,7 +7,7 @@
 // boundary, the fewer places a bad argument from Java can become an unreadable abort.
 //
 // Registration is dynamic, through JNI_OnLoad, rather than by relying on mangled
-// Java_dev_daorecompandroid_duo_* names. Two reasons: a typo in a mangled name is a crash at
+// Java_dev_dairecompandroid_duo_* names. Two reasons: a typo in a mangled name is a crash at
 // first call instead of an error at load, and renaming the Java package would
 // otherwise silently break every entry point.
 
@@ -40,7 +40,7 @@
 namespace {
 
 constexpr const char* kTag = "Warden";
-constexpr const char* kBridgeClass = "dev/daorecompandroid/duo/NativeBridge";
+constexpr const char* kBridgeClass = "dev/dairecompandroid/duo/NativeBridge";
 
 std::string ToStdString(JNIEnv* env, jstring value) {
   if (!value) {

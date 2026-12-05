@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "data" / "vulkan-drivers"
 ADB = os.environ.get("ADB") or str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" /
                                    "platform-tools" / "adb.exe")
-PKG = "dev.daorecompandroid.duo"
+PKG = "dev.dairecompandroid.duo"
 
 SHARED = {"frame-rate": "120", "resolution": "1280x720", "shadows": "on", "vignette": "on",
           "shader-math": "exact", "anisotropic": "16"}

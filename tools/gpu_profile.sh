@@ -13,7 +13,7 @@
 export MSYS2_ARG_CONV_EXCL='*'
 RUN="$1"
 SWAP="${2:-4000}"
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 cd /c/Repos/DragonAgeOriginsAndroid || exit 1
 bash tools/route.sh ostagar >/dev/null 2>&1
 adb shell "run-as $PKG sh -c 'echo $SWAP > files/trace-swap; rm -f files/gpu-timing.txt'"

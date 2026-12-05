@@ -17,7 +17,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 RUN="${1:?run number}"
 SETTLE="${2:-30}"
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 LOG="build/run$RUN.log"
 
 if [ "${3:-}" = "--install" ]; then

@@ -195,7 +195,7 @@ def main():
                 say("%s: %.1f MB, no game function defined" % (name, lib.stat().st_size / 1e6)
                     if not game else "%s: GAME CODE" % name)
     package, version = badging(APK)
-    clean = package == "prod.daorecompandroid.duo.clean"
+    clean = package == "prod.dairecompandroid.duo.clean"
     say("package %s, version %s" % (package, version))
     if args.clean != clean:
         problems.append("the APK is %s the clean copy, but --clean was %s" %

@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-PKG = "dev.daorecompandroid.duo"
+PKG = "dev.dairecompandroid.duo"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["MSYS2_ARG_CONV_EXCL"] = "*"
 

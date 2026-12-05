@@ -22,7 +22,7 @@ set -u
 export MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 RUN="${1:?run number}"
 MODE="${2:-}"
 SP="$LOCALAPPDATA/Android/Sdk/ndk/28.2.13676358/simpleperf/bin/android/arm64/simpleperf"

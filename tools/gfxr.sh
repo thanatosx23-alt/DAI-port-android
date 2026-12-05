@@ -31,7 +31,7 @@ set -u
 export MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 REPLAY=com.lunarg.gfxreconstruct.replay
 VERSION=vulkan-sdk-1.4.363.0
 URL="https://github.com/LunarG/gfxreconstruct/releases/download/$VERSION/gfxreconstruct-$VERSION-android.zip"

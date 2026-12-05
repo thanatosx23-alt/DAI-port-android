@@ -38,7 +38,7 @@ if [ "${1:-}" = "--wait-extract" ]; then
 fi
 OUT="${1:-$ROOT/device/android-app-bringup.txt}"
 
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 ACTIVITY="$PKG/.GameActivity"
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 

@@ -23,5 +23,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DragonAgeOriginsRecompAndroidDuo"
+rootProject.name = "DragonAgeInquisitionRecompAndroid"
 include(":app")

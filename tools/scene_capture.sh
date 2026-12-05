@@ -17,7 +17,7 @@ export MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 RUN=${1:?run number}; PRESSES=${2:?presses file}; LAST=${3:?last tick}; FIRST=${4:-1}
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
-P=dev.daorecompandroid.duo
+P=dev.dairecompandroid.duo
 mkdir -p "build/run$RUN"
 "$ADB" shell am force-stop $P
 "$ADB" shell input keyevent KEYCODE_WAKEUP

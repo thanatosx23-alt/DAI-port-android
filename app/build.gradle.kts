@@ -21,7 +21,7 @@ val releaseSigning = file((findProperty("warden.releaseSigning") as String?)
     ?: "${System.getProperty("user.home")}/.android/dao-release.properties")
 
 android {
-    namespace = "dev.daorecompandroid.duo"
+    namespace = "dev.dairecompandroid.duo"
     compileSdk = 36
     buildToolsVersion = "36.1.0"
 
@@ -34,10 +34,10 @@ android {
 
     defaultConfig {
         // The owner (2026-11-02): the ids name the project, not a person - the debug build
-        // (the owner's own, run-as and the test tools) dev.daorecompandroid.duo, the
-        // release prod.daorecompandroid.duo (set below, androidComponents). Until then both
+        // (the owner's own, run-as and the test tools) dev.dairecompandroid.duo, the
+        // release prod.dairecompandroid.duo (set below, androidComponents). Until then both
         // had one id with a person's name in it.
-        applicationId = "dev.daorecompandroid.duo"
+        applicationId = "dev.dairecompandroid.duo"
         minSdk = 33
 
         // The AYN Thor runs Android 13 / API 33 (device/thor-profile.md). Targeting
@@ -188,14 +188,14 @@ android {
 }
 
 // The release's own id (a build type can only add a suffix to defaultConfig's): the
-// release prod.daorecompandroid.duo, and 11.4's clean copy prod.daorecompandroid.duo.clean.
+// release prod.dairecompandroid.duo, and 11.4's clean copy prod.dairecompandroid.duo.clean.
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         // PLAN 12.6: the published APK leaves out the Khronos validation layer, a
         // developer's Vulkan debugging tool (bootstrap --validation-layer puts it in jniLibs).
         variant.packaging.jniLibs.excludes.add("**/libVkLayer_khronos_validation.so")
         variant.applicationId.set(
-            "prod.daorecompandroid.duo" + if (project.hasProperty("warden.clean")) ".clean" else "")
+            "prod.dairecompandroid.duo" + if (project.hasProperty("warden.clean")) ".clean" else "")
     }
 }
 

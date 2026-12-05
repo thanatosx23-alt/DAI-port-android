@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import dao_iso  # noqa: E402
 
-PACKAGE = "dev.daorecompandroid.duo"
+PACKAGE = "dev.dairecompandroid.duo"
 DEVICE_DIR = f"/storage/emulated/0/Android/data/{PACKAGE}/files/gamedata"
 # The console's own system-update payload; warden_extract.cc skips it deliberately.
 SKIP_ROOT = "$SystemUpdate"

@@ -47,7 +47,7 @@ def main():
     parser.add_argument("--clean", action="store_true", help="11.4's clean copy (.clean)")
     args = parser.parse_args()
     variant = "RelWithDebInfo" if args.release else "Debug"
-    package = "prod.daorecompandroid.duo" if args.release else "dev.daorecompandroid.duo"
+    package = "prod.dairecompandroid.duo" if args.release else "dev.dairecompandroid.duo"
     if args.clean:
         package += ".clean"
     path = library(variant)

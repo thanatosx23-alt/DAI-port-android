@@ -25,7 +25,7 @@ export MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 RUN="${1:?run number}"
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 
 wait_for() {  # <pattern> <seconds>
   for _ in $(seq 1 "$2"); do
@@ -88,7 +88,7 @@ paints=$(grep -o 'paints: [0-9]* requested ([0-9]* from another thread, [0-9]* d
 echo "  $paints"
 # The events buffer survives logcat -c, so only this check's own returns are counted: five,
 # each within about half a second of the request (runs 319-322).
-focus=$("$ADB" logcat -d -b events -v time | grep 'Focus entering' | grep "dev.daorecompandroid.duo" \
+focus=$("$ADB" logcat -d -b events -v time | grep 'Focus entering' | grep "dev.dairecompandroid.duo" \
   | awk -v since="$since" '$2 >= since' | wc -l)
 anr=$("$ADB" logcat -d -b all | grep -c "ANR in $PKG")
 echo "  the window took input focus $focus times since $since (5 returns); ANR lines $anr"

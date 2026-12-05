@@ -33,7 +33,7 @@ CONTROLLERS
 
 GAME DATA
   already extracted to
-    /storage/emulated/0/Android/data/dev.daorecompandroid.duo/files/gamedata
+    /storage/emulated/0/Android/data/dev.dairecompandroid.duo/files/gamedata
 
 WARDEN'S PORT - phase 5, not yet playable
   renderer       ready      Vulkan device up, presenting
@@ -120,7 +120,7 @@ TITLE IMAGE
   loaded at                      82000000, 20971520 bytes
   entry point                    82AB2650
   stack requested                256 KB
-  title update                   /storage/emulated/0/Android/data/dev.daorecompandroid.duo/files/gamedata/../TU_12K2260_0000004000000.00000000001O1 (STFS)
+  title update                   /storage/emulated/0/Android/data/dev.dairecompandroid.duo/files/gamedata/../TU_12K2260_0000004000000.00000000001O1 (STFS)
   patch overlay                  0 written, 25 already present
   mflr r12 at entry              70.5% of 53108 entry points
   verdict                        matches the linked recompilation

@@ -18,7 +18,7 @@ export MSYS2_ARG_CONV_EXCL='*'
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 RUNS="${1:-5}"
-PKG=dev.daorecompandroid.duo
+PKG=dev.dairecompandroid.duo
 
 winvar() { powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('$1','User')" 2>/dev/null | tr -d '\r'; }
 : "${ANDROID_HOME:=$(winvar ANDROID_HOME)}"
