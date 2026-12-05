@@ -7,10 +7,11 @@
 // implementation along with it - host tooling that has no business in the APK - so this
 // is the same steps over the same structures, checked against the same disc.
 //
-// Measured for this title (docs/ASSETS.md): AES-128-CBC encrypted, compression type 1,
-// which is a raw block list and not LZX. So: decrypt the image key with the retail key,
-// decrypt the body with it, then copy four blocks with zero-fill between them. No
-// decompressor.
+// Origins' executable (docs/ASSETS.md) is AES-128-CBC encrypted with compression type 1,
+// a raw block list. Other titles - Inquisition's among the candidates - may use type 2,
+// LZX in a SHA-1-chained block list; that is decoded with XenonRecomp's lzxDecompress
+// (libmspack's lzxd), the code the recompiler itself reads such an image with. Which
+// one a given disc uses is printed by tools/dai/xex_info.py.
 //
 // Pure, and takes no guest memory: it fills a buffer. That keeps it testable on the
 // host against the real disc image, which matters more here than saving one 19 MB copy

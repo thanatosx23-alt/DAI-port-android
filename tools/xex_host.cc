@@ -33,6 +33,12 @@ int main(int argc, char** argv) {
   std::printf("blocks %u\n", info.block_count);
   std::printf("data %u\n", info.data_bytes);
   std::printf("zero %u\n", info.zero_bytes);
+  // One line per import record, for tools/dai/xex_info.py:
+  //   import <library> <ordinal hex> <func|var> <slot hex>
+  for (const warden::XexImport& import : info.imports) {
+    std::printf("import %s %04X %s %08X\n", import.library.c_str(), import.ordinal,
+                import.variable ? "var" : "func", import.slot);
+  }
 
   std::FILE* out = std::fopen(argv[2], "wb");
   if (!out) {

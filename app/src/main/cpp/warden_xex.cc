@@ -3,9 +3,18 @@
 #include <cstdio>
 #include <cstring>
 
+#include <TinySHA1.hpp>
+
 extern "C" {
 #include <aes.h>
 }
+
+// XenonRecomp's LZX glue over libmspack's lzxd (XenonUtils/xex_patcher.cpp, built into
+// the app as build/gen/xex_patcher_android.cpp). The same function decodes title-update
+// deltas, so the normal-compression path below adds no new decompressor.
+extern int lzxDecompress(const void* lzx_data, size_t lzx_length, void* dst,
+                         size_t dst_length, uint32_t window_size, void* window_data,
+                         size_t window_data_length);
 
 namespace warden {
 
@@ -27,6 +36,7 @@ constexpr uint16_t kEncryptionNone = 0;
 constexpr uint16_t kEncryptionNormal = 1;
 constexpr uint16_t kCompressionNone = 0;
 constexpr uint16_t kCompressionBasic = 1;
+constexpr uint16_t kCompressionNormal = 2;  // LZX, in a SHA-1-chained block list
 
 // XEX2 is big-endian throughout.
 uint32_t Be32(const uint8_t* p) {
@@ -97,6 +107,108 @@ const uint8_t* OptionalHeader(const uint8_t* file, size_t file_size, uint32_t ke
     return file + value;
   }
   return nullptr;
+}
+
+// Normal (LZX) compression, as XenonRecomp's XenonUtils/xex.cpp reads it. The file
+// format info is followed by the LZX window size and the first block's descriptor
+// (size, SHA-1). Each block in the decrypted body begins with the *next* block's
+// descriptor (4-byte size, 20-byte SHA-1), then a run of chunks - a big-endian 16-bit
+// length and that many bytes of LZX stream - ended by a zero length. The chunks of
+// every block, concatenated, are one LZX stream that decodes to the whole image.
+//
+// The SHA-1 chain is checked rather than trusted: a wrong key or a wrong offset gives a
+// body of noise, and noise walked as a block list produces a plausible-looking stream
+// until lzxd fails somewhere unhelpful - or does not fail at all.
+bool LoadNormalCompression(const uint8_t* format, uint32_t info_size,
+                           const uint8_t* security, const std::vector<uint8_t>& body,
+                           XexImage& image, std::vector<uint8_t>& out) {
+  constexpr size_t kDigestSize = 20;
+  // infoSize(4) encryption(2) compression(2) windowSize(4) blockSize(4) hash(20)
+  if (info_size < 12 + 4 + kDigestSize) {
+    image.error = "file format info too small for LZX compression info";
+    return false;
+  }
+  const uint32_t window_size = Be32(format + 8);
+  if (window_size < 0x8000 || window_size > 0x200000 ||
+      (window_size & (window_size - 1)) != 0) {
+    char buffer[80];
+    std::snprintf(buffer, sizeof(buffer), "implausible LZX window size 0x%X", window_size);
+    image.error = buffer;
+    return false;
+  }
+
+  uint32_t block_size = Be32(format + 12);
+  uint8_t block_hash[kDigestSize];
+  std::memcpy(block_hash, format + 16, kDigestSize);
+
+  std::vector<uint8_t> stream;
+  stream.reserve(body.size());
+  size_t position = 0;
+  uint32_t blocks = 0;
+  while (block_size) {
+    if (block_size < 4 + kDigestSize || position + block_size > body.size()) {
+      image.error = "LZX block runs outside the file";
+      return false;
+    }
+    const uint8_t* block = body.data() + position;
+
+    sha1::SHA1 sha;
+    sha.processBytes(block, block_size);
+    uint8_t digest[kDigestSize];
+    sha.finalize(digest);
+    if (std::memcmp(digest, block_hash, kDigestSize) != 0) {
+      char buffer[96];
+      std::snprintf(buffer, sizeof(buffer),
+                    "LZX block %u fails its SHA-1 (wrong key, or not this format)",
+                    blocks);
+      image.error = buffer;
+      return false;
+    }
+
+    const uint32_t next_size = Be32(block);
+    std::memcpy(block_hash, block + 4, kDigestSize);
+
+    size_t chunk = 4 + kDigestSize;
+    while (true) {
+      if (chunk + 2 > block_size) {
+        image.error = "LZX chunk list runs past its block";
+        return false;
+      }
+      const uint32_t length = Be16(block + chunk);
+      chunk += 2;
+      if (!length) {
+        break;
+      }
+      if (chunk + length > block_size) {
+        image.error = "LZX chunk runs past its block";
+        return false;
+      }
+      stream.insert(stream.end(), block + chunk, block + chunk + length);
+      chunk += length;
+    }
+
+    position += block_size;
+    block_size = next_size;
+    ++blocks;
+  }
+
+  const uint32_t image_size = Be32(security + kSecurityImageSize);
+  if (!image_size || image_size > 0x40000000u) {
+    image.error = "implausible image size for an LZX image";
+    return false;
+  }
+  out.assign(image_size, 0);
+  if (lzxDecompress(stream.data(), stream.size(), out.data(), out.size(), window_size,
+                    nullptr, 0) != 0) {
+    image.error = "LZX decompression failed";
+    return false;
+  }
+
+  image.size = image_size;
+  image.block_count = blocks;
+  image.data_bytes = uint32_t(stream.size());  // compressed bytes, for LZX
+  image.zero_bytes = 0;
+  return true;
 }
 
 }  // namespace
@@ -219,12 +331,13 @@ XexImage LoadXex(const uint8_t* file, size_t file_size, std::vector<uint8_t>& ou
   image.compression_type = Be16(format + 6);
 
   if (image.compression_type != kCompressionNone &&
-      image.compression_type != kCompressionBasic) {
-    // Type 2 is LZX and type 3 is a delta patch. Neither is this title, and
-    // implementing either on a guess would be worse than saying so.
+      image.compression_type != kCompressionBasic &&
+      image.compression_type != kCompressionNormal) {
+    // Type 3 is a delta patch: a title update (.xexp), applied by XexPatcher onto a
+    // base image, never loaded on its own.
     char buffer[96];
     std::snprintf(buffer, sizeof(buffer),
-                  "compression type %u is not supported (only none and basic)",
+                  "compression type %u is not supported (only none, basic and LZX)",
                   image.compression_type);
     image.error = buffer;
     return image;
@@ -266,6 +379,16 @@ XexImage LoadXex(const uint8_t* file, size_t file_size, std::vector<uint8_t>& ou
     out.assign(body.begin(), body.begin() + image.size);
     image.data_bytes = image.size;
     image.block_count = 1;
+    image.loaded = true;
+    ReadImports(file, file_size, image, out);
+    return image;
+  }
+
+  if (image.compression_type == kCompressionNormal) {
+    if (!LoadNormalCompression(format, info_size, security, body, image, out)) {
+      out.clear();
+      return image;
+    }
     image.loaded = true;
     ReadImports(file, file_size, image, out);
     return image;
