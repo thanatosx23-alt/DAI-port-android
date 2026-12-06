@@ -648,6 +648,20 @@ def build_rtl_host():
 UPCASE_RANGES = [(0x0000, 0x017F), (0x0386, 0x03CE), (0x0400, 0x04FF), (0xFF21, 0xFF5A)]
 
 
+def build_pool_host():
+    """tools/pool_host.cc with the app's kernel pool (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "pool_host"
+    sources = [xexlib.ROOT / "tools" / "pool_host.cc", cpp / "warden_pool.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_pool.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1075,6 +1089,58 @@ class DaiTools(unittest.TestCase):
             else:
                 expect = c
             self.assertEqual(got, expect, hex(c))
+
+    def test_guest_pool(self):
+        """The kernel's pool (warden_pool.cc): 16-byte blocks, page-aligned ones of a page
+        or more, best-fit reuse, merging of freed neighbours (adjacent regions included),
+        stray and double frees refused, growth and its failure; and random runs checked
+        against a model for overlap, alignment, contents and fragmentation."""
+        script = [
+            "alloc 10 41414141", "alloc 1 42424242", "alloc 20 42424242",
+            "free 40000010", "free 40000010", "free 12345",
+            "alloc 8 43434343",        # the 16-byte hole, not the region's tail
+            "alloc 1000 41414141",     # a page: page aligned, leaving a hole below it
+            "alloc 30 41414141",       # best fit: that hole, not the tail
+            "size 40001000", "size 40000020", "size 40000024", "report",
+            "free 40000000", "free 40000010", "free 40000020", "free 40000040",
+            "alloc 10 47474747", "report", "free 40000000",  # the peak stays above use
+            "alloc 1000 44444444",     # the four merged with the hole: a page at the start
+            "alloc 20000 45454545",    # grows; the new region lands next to the first: merged
+            "gap 10000", "alloc 20000 45454545",  # grows again, not adjacent
+            "free 40002000",           # merges with the free runs on both sides
+            "alloc 30000 46464646",    # so this fits without growing
+            "fail 1", "alloc 100000 0", "alloc 0 0", "alloc 7FFFFFFF 0", "fail 0",
+            "stress 1 7D0", "stress 7 BB8", "stress 2A 1388",
+        ]
+        r = subprocess.run([str(build_pool_host())], input="\n".join(script) + "\n",
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.splitlines()
+        stress = [x for x in out if x.startswith("stress ")]
+        self.assertEqual(out[:len(out) - len(stress)], [
+            "grow 10000 40000000", "alloc 40000000", "alloc 40000010", "alloc 40000020",
+            "free 1", "free 0", "free 0",
+            "alloc 40000010", "alloc 40001000", "alloc 40000040",
+            "size 1000", "size 20", "size 0",
+            "report 5 blocks, 4208 bytes in use (peak 4208) in 1 regions; "
+            "top tags: AAAA 3, BBBB 1, CCCC 1",
+            "free 1", "free 1", "free 1", "free 1",
+            "alloc 40000000",
+            "report 2 blocks, 4112 bytes in use (peak 4208) in 1 regions; top tags: AAAA 1, GGGG 1",
+            "free 1",
+            "alloc 40000000",
+            "grow 30000 40010000", "alloc 40002000",
+            "grow 30000 40050000", "alloc 40050000",
+            "free 1", "alloc 40002000",
+            "grow 110000 0", "alloc 0", "alloc 0", "alloc 0",
+        ])
+        self.assertEqual(len(stress), 3)
+        for line in stress:
+            words = line.split()
+            self.assertEqual(words[1], "ok", line)
+            peak, grown = int(words[3], 16), int(words[4], 16)
+            # fragmentation: never more than twice the peak taken from the heap
+            self.assertLessEqual(grown, 2 * peak + 0x40000, line)
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

@@ -4,10 +4,8 @@
 // RtlUpcaseUnicodeChar, RtlCompareStringN, RtlCompareMemoryUlong, RtlImageXexHeaderField.
 // The routines are warden_rtl_strings.cc, host-tested; this file binds them to the guest.
 //
-// The one allocation (RtlUnicodeStringToAnsiString asked to allocate) takes guest pages
-// from the guest heap, which never frees (NtFreeVirtualMemory keeps what it is given), so
-// RtlFreeAnsiString only logs the block. A small-block pool for these and ExAllocatePool
-// is the next piece.
+// The one allocation (RtlUnicodeStringToAnsiString asked to allocate) comes from the
+// kernel pool (warden_guest_pool.h), tagged "Rtl ", and RtlFreeAnsiString returns it there.
 //
 // Not compiled where it was written (the runtime needs the Origins bootstrap); it uses only
 // what warden_imports_kernel.cc uses.
@@ -16,7 +14,7 @@
 #include <cstdint>
 
 #include "ppc_recomp_shared.h"
-#include "warden_guest_heap.h"
+#include "warden_guest_pool.h"
 #include "warden_rtl_strings.h"
 #include "warden_threads.h"
 #include "xenia/base/logging.h"
@@ -27,17 +25,10 @@ warden::rtl::Guest GuestOf(uint8_t* base) {
   warden::rtl::Guest g;
   g.read8 = [base](uint32_t address) { return uint8_t(PPC_LOAD_U8(address)); };
   g.write8 = [base](uint32_t address, uint8_t v) { PPC_STORE_U8(address, v); };
-  g.allocate = [](uint32_t size) -> uint32_t {
-    uint32_t block = 0, got = 0;
-    return warden::AllocateGuestMemory(0, size, 0x1000, block, got) == 0 ? block : 0;
+  g.allocate = [](uint32_t size) {
+    return warden::guest_pool::Allocate(size, warden::guest_pool::kTagRtl);
   };
-  g.release = [](uint32_t address) {
-    static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 8) {
-      XELOGI("[{}] Rtl string buffer {:08X} released (kept: the guest heap does not free)",
-             warden::CurrentGuestThreadName(), address);
-    }
-  };
+  g.release = [](uint32_t address) { warden::guest_pool::Free(address); };
   return g;
 }
 

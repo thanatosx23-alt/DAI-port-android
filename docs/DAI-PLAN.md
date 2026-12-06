@@ -145,8 +145,23 @@ while no translated code exists:
   - **Tests:** `test_rtl_strings` (`tools/rtl_host.cc`), with every mutation tried
     caught. The binding (`warden_imports_rtl.cc`) is syntax-checked only.
   - **Allocation:** the ANSI buffer that `RtlUnicodeStringToAnsiString` allocates
-    takes whole guest pages, and nothing is freed. The small-block pool for
-    `ExAllocatePool` is next and will replace this.
+    comes from the kernel pool (below), and `RtlFreeAnsiString` returns it there.
+- **The kernel pool (done, host-tested).** `ExAllocatePool`,
+  `ExAllocatePoolTypeWithTag` and `ExFreePool` were missing. The guest heap hands out
+  whole pages and never frees them, which suits `NtAllocateVirtualMemory` but not a
+  pool the title allocates small blocks from and frees all game long. So
+  `warden_pool.cc` takes 64 KB regions from the heap and keeps its own free list:
+  - **Alignment:** blocks are 16-byte aligned, and blocks of a page or more are
+    page-aligned.
+  - **Reuse:** blocks are reused best fit, and freed neighbours merge.
+  - **Bookkeeping** is kept host-side, so a title overrunning a block cannot corrupt it.
+  - **Bad frees:** a stray or double free is refused and logged.
+  - **Tests:** `test_guest_pool` (`tools/pool_host.cc`) runs a scripted case and three
+    random runs, checked against a model for overlap, alignment, contents and
+    fragmentation. Every mutation tried is caught, apart from one that changes speed
+    only.
+  - **Binding:** `warden_imports_pool.cc` is the binding, with one pool behind a lock
+    (`warden_guest_pool.h`). It is syntax-checked only.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 
