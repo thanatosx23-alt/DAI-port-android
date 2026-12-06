@@ -43,9 +43,8 @@
 #include "xenia/base/logging.h"
 #include "xenia/memory.h"
 
-#if defined(__ANDROID__)
+// On Android the system's; on the DAI Phase 2 Linux host, tools/dai/host/shim's (stderr).
 #include <android/log.h>
-#endif
 
 namespace xe {
 
@@ -322,16 +321,20 @@ Memory::Memory() {
   // One reservation for the whole guest address space, so that membase + A is valid
   // for every A without per-region bookkeeping. MAP_NORESERVE because almost none of
   // it is ever touched, and committing 4 GiB up front on a handheld would be absurd.
+  // DAI Phase 2: plus a page past the 4 GiB - the 0xE0000000 view starts 0x1000 in, so
+  // its last page lies at 0x100000000, and MAP_FIXED would otherwise put it over
+  // whatever the host mapped next (on the Linux host, a malloc arena: heap corruption).
+  constexpr size_t kReservationSize = kGuestAddressSpace + 0x10000;
   void* reservation =
-      mmap(nullptr, kGuestAddressSpace, PROT_READ | PROT_WRITE,
+      mmap(nullptr, kReservationSize, PROT_READ | PROT_WRITE,
            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (reservation == MAP_FAILED) {
     XELOGE("could not reserve {} bytes of guest address space: {}",
-           kGuestAddressSpace, strerror(errno));
+           kReservationSize, strerror(errno));
     return;
   }
   state_->reservation = reservation;
-  state_->reservation_size = kGuestAddressSpace;
+  state_->reservation_size = kReservationSize;
   virtual_membase_ = static_cast<uint8_t*>(reservation);
   physical_membase_ = virtual_membase_ + kViewA;
 

@@ -232,6 +232,11 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   // r13 is the PCR on the console, and the title reads through it: its TLS, its
   // KTHREAD (thread id), the core it is on.
   t_context->r13.u64 = t_pcr;
+  // The FPSCR's host copy starts as the thread's own control register: a zero one,
+  // written back by the title's first mtfsf, would clear x86's exception masks and
+  // turn its first float divide by zero into SIGFPE (DAI Phase 2, Linux host). On
+  // arm64 a zero FPCR enables no traps, so the phone never showed it.
+  t_context->fpscr.loadFromHost();
   t_stack_top = stack_top;
   // msr has a default in the struct; everything else starts zero, which is what a
   // thread entered from the loader sees.

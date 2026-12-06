@@ -343,6 +343,33 @@ manages its own heaps and is likely to use physical-memory APIs harder than Orig
 
 Done when: the title screen draws on the host.
 
+**Where it stands (2026-12-06).** The host is Linux x86-64 (`tools/dai/host/`,
+`build_host.py`): the runtime tree, the console layer less its Android-only files, and
+the four modules' code linked into one program, `dai_host <game folder>`, with no
+window, GPU or sound yet. Imports nobody wrote are weak stubs that log their first call;
+symbols of the parts left out are traps that name themselves if called.
+
+- The launcher (default.xex) runs, loads DA3.Splash.xex through `XexLoadImage`, runs its
+  DllMain and calls its entry. The splash starts its threads, polls the pads, sets up
+  the ring buffer and presents frames (`VdSwap`, completed at the next vblank since
+  there is no GPU), and its worker finishes its first job.
+- Found and fixed on the way, all in shared code:
+  - **Guest memory:** the 0xE0000000 view ran a page past the 4 GiB reservation and
+    corrupted the host's heap (`warden_memory.cc`).
+  - **FPU traps:** a new guest thread's FPSCR copy started at zero; on x86 that unmasked
+    every FP exception (`warden_guest.cc`).
+  - **Build check:** the launcher's entry points start with `mflr r12` at 44%, under
+    the Origins threshold (`warden_boot.cc`).
+  - **Jump tables:** XenonAnalyse found none in any module, because this compiler
+    orders a table's instructions differently. A new group in
+    `tools/patch_xenonrecomp.py` follows each `bctr` instead: Main 330 tables, Splash
+    113, Default 1. XenonRecomp then merges the case blocks it had split into
+    functions of their own back into their switch's function (1,535 in Main, 108 in
+    Splash).
+  - 35 `bctr`s with a bound are still not followed (Main 32, Splash 3).
+- **Next:** the splash's JPEG decoder (libjpeg's `read_markers`) meets a marker it does
+  not know, and calls its error handler through a null pointer. Then DA3.Main.
+
 ## Phase 3 - GPU
 
 Xenia's Vulkan backend, as grafted by upstream (docs/GRAFT.md, EDRAM.md), with
