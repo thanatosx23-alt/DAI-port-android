@@ -359,8 +359,9 @@ def harness(cases, trials, mem):
         body.append("  for (const In& t : IN_%d) { PPCContext c{}; memcpy(base, MEM, sizeof(MEM));" % k)
         body.append("    setv(c.v1, t.v1); setv(c.v2, t.v2); setv(c.v3, t.v3); c.r3.u64 = t.r3; c.r4.u64 = t.r4; c.r5.u64 = t.r5; setcr(c, t.cr); c.fpscr.loadFromHost();")
         body.append("    sub_%X(c, base); printf(\"%d \"); putv(c.v3); printf(\" %%016llX %%016llX %%016llX \", (unsigned long long)c.r3.u64, (unsigned long long)c.r4.u64, (unsigned long long)c.r5.u64); putcr(c); printf(\"\\n\"); }" % (BASE + 4 * 2 * k, k))
+    lines.append("alignas(0x10000) static uint8_t MEMORY[0x10000];")
     lines.append("int main() {")
-    lines.append("  uint8_t* base = (uint8_t*)aligned_alloc(0x10000, 0x10000);")
+    lines.append("  uint8_t* base = MEMORY;")
     lines += body
     lines.append("  return 0;")
     lines.append("}")
