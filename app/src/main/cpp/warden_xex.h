@@ -48,6 +48,16 @@ struct XexImage {
   uint32_t tls_raw_data_address = 0;
   uint32_t tls_data_size = 0;
   uint32_t tls_raw_data_size = 0;
+  // A DLL (module flag 0x08: Inquisition's DA3.Main, DA3.Splash, Engine.BuildInfo) and
+  // where its exports are: the XEX export table's guest address (security info +0x160,
+  // 0 for none) and the PE export directory (XEX_HEADER_EXPORTS_BY_NAME), as an offset
+  // from the image base and a size (0 for none). Xenia's GetProcAddress reads them in
+  // that order (warden_modules.cc).
+  uint32_t module_flags = 0;
+  bool is_dll = false;
+  uint32_t export_table = 0;
+  uint32_t pe_exports_offset = 0;
+  uint32_t pe_exports_size = 0;
   uint32_t encryption_type = 0;
   uint32_t compression_type = 0;
   uint32_t block_count = 0;

@@ -301,6 +301,20 @@ XexImage LoadXex(const uint8_t* file, size_t file_size, std::vector<uint8_t>& ou
   }
   const uint8_t* security = file + security_offset;
 
+  image.module_flags = Be32(file + kHeaderModuleFlags);
+  image.is_dll = (image.module_flags & 0x08) != 0;
+  constexpr size_t kSecurityExportTable = 0x160;
+  if (security_offset + kSecurityExportTable + 4 <= file_size) {
+    image.export_table = Be32(security + kSecurityExportTable);
+  }
+  constexpr uint32_t kHeaderExportsByName = 0x00E10402;
+  if (const uint8_t* dir = OptionalHeader(file, file_size, kHeaderExportsByName, nullptr)) {
+    if (dir + 8 <= file + file_size) {
+      image.pe_exports_offset = Be32(dir);
+      image.pe_exports_size = Be32(dir + 4);
+    }
+  }
+
   uint32_t value = 0;
   if (OptionalHeader(file, file_size, kHeaderImageBase, &value)) {
     image.base = value;

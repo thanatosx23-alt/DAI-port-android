@@ -201,13 +201,60 @@ def xex_lzx_body(stream, chunk=0x1F00, per_block=5):
 
 # ------------------------------------------------------------------ XEX2 container
 
+XEX_EXPORTS_RVA = 0x10000  # in .rdata: the XEX export table
+PE_EXPORTS_RVA = 0x10400   # and the PE export directory
+
+
+def add_exports(image, base, exports):
+    """Writes a module's export tables into its image. exports: {"xex": (first ordinal,
+    [offset or 0 for an unused ordinal]), "pe": [(name, rva)]}, either or both, and
+    "xex_base", the address the XEX table's offsets count from (the image base when
+    left out; the table carries its own, which the reader must use). Returns the
+    XEX table's guest address (0 without one) and the PE directory's (rva, size) or None."""
+    table = 0
+    if "xex" in exports:
+        first, rvas = exports["xex"]
+        t = XEX_EXPORTS_RVA
+        image[t:t + 0x2C + 4 * len(rvas)] = bytes(0x2C + 4 * len(rvas))
+        struct.pack_into(">III", image, t + 0x20, exports.get("xex_base", base) >> 16,
+                         len(rvas), first)
+        for i, rva in enumerate(rvas):
+            struct.pack_into(">I", image, t + 0x2C + 4 * i, rva)
+        table = base + t
+    directory = None
+    if "pe" in exports:
+        names = exports["pe"]
+        d, n = PE_EXPORTS_RVA, len(names)
+        functions, name_ptrs, ordinals = 0x40, 0x40 + 4 * n, 0x40 + 8 * n
+        strings = ordinals + 2 * n
+        body = bytearray(strings)
+        struct.pack_into("<IIIII", body, 0x14, n, n, functions, name_ptrs, ordinals)
+        for i, (name, rva) in enumerate(names):
+            struct.pack_into("<I", body, functions + 4 * i, rva)
+            struct.pack_into("<I", body, name_ptrs + 4 * i, len(body))
+            struct.pack_into("<H", body, ordinals + 2 * i, i)
+            body += name.encode() + b"\0"
+        image[d:d + len(body)] = body
+        directory = (d, len(body))
+    return table, directory
+
+
 def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None, imports=None,
-              title_id=TITLE_ID, pe_name="dai_selftest.exe"):
+              title_id=TITLE_ID, pe_name="dai_selftest.exe", base=BASE, entry=None,
+              module_flags=1, exports=None):
     """lzx: None for stored LZX blocks, or a dict of lzx_encode.encode() options
     (window_bits, block_plan, e8_filesize) for a Huffman-coded stream. imports: another
-    [(library, name, kind)] than IMPORTS, with ordinals to match."""
+    [(library, name, kind)] than IMPORTS, with ordinals to match. base, entry,
+    module_flags (0x08: a DLL) and exports (add_exports) make the modules of a title."""
     recs = records(imports or IMPORTS)
     image, slots = make_image(ordinals, structured=lzx is not None, recs=recs)
+    slots = [s - BASE + base for s in slots]
+    entry = ENTRY - BASE + base if entry is None else entry
+    export_table, export_directory = 0, None
+    if exports:
+        image = bytearray(image)
+        export_table, export_directory = add_exports(image, base, exports)
+        image = bytes(image)
     window_bits = (lzx or {}).get("window_bits", 16)
 
     if compression == 0:
@@ -253,11 +300,13 @@ def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None, imports
     pe = struct.pack(">I", 4 + len(pe)) + pe + bytes(-(4 + len(pe)) % 4)
     execution = struct.pack(">IIIIBBBBI", MEDIA_ID, 0x10000400, 0x10000000, title_id,
                             0, 1, 1, 2, 0)
-    tls = struct.pack(">IIII", 64, BASE + 0x2000, 0x100, 0x80)
+    tls = struct.pack(">IIII", 64, base + 0x2000, 0x100, 0x80)
 
-    inline = [(0x00010100, ENTRY), (0x00010201, BASE), (0x00020200, 0x40000)]
+    inline = [(0x00010100, entry), (0x00010201, base), (0x00020200, 0x40000)]
     by_offset = [(0x000003FF, format_info), (0x000103FF, imports), (0x000200FF, static),
                  (0x000183FF, pe), (0x00040006, execution), (0x00020104, tls)]
+    if export_directory:
+        by_offset.append((0x00E10402, struct.pack(">II", *export_directory)))
     count = len(inline) + len(by_offset)
     table_end = 0x18 + count * 8
     cursor = (table_end + 15) & ~15
@@ -269,12 +318,13 @@ def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None, imports
     security_offset = cursor + len(payload)
     security = bytearray(0x180)
     struct.pack_into(">II", security, 0, 0x180, IMAGE_SIZE)
-    struct.pack_into(">I", security, 0x110, BASE)
+    struct.pack_into(">I", security, 0x110, base)
+    struct.pack_into(">I", security, 0x160, export_table)
     security[0x150:0x160] = aes_cbc_encrypt(RETAIL_KEY, image_key) if encrypted else bytes(16)
     header_size = (security_offset + len(security) + 0xFFF) & ~0xFFF
 
     head = bytearray(header_size)
-    struct.pack_into(">4sIIIII", head, 0, b"XEX2", 1, header_size, 0, security_offset, count)
+    struct.pack_into(">4sIIIII", head, 0, b"XEX2", module_flags, header_size, 0, security_offset, count)
     for i, (k, v) in enumerate(entries):
         struct.pack_into(">II", head, 0x18 + i * 8, k, v)
     head[cursor:cursor + len(payload)] = payload
@@ -423,6 +473,37 @@ def build_stfs_host():
     return exe
 
 
+def build_modules_host():
+    """tools/modules_host.cc with the app's module registry and XEX loader (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "modules_host"
+    cxx = [xexlib.ROOT / "tools" / "modules_host.cc", cpp / "warden_modules.cc",
+           cpp / "warden_xex.cc", xexlib.XENON_UTILS / "xex_patcher.cpp",
+           xexlib.XENON_UTILS / "memory_mapped_file.cpp"]
+    c = [xexlib.TINY_AES / "aes.c", xexlib.MSPACK / "lzxd.c", xexlib.MSPACK / "system.c"]
+    headers = [cpp / "warden_modules.h", cpp / "warden_module_table.h", cpp / "warden_xex.h"]
+    if exe.is_file() and exe.stat().st_mtime >= max(x.stat().st_mtime for x in cxx + c + headers):
+        return exe
+    includes = ["-I%s" % i for i in (cpp, xexlib.XENON_UTILS, xexlib.TINY_AES,
+                                      xexlib.TINY_SHA1, xexlib.MSPACK, xexlib.MSPACK.parent)]
+    objects = []
+    for src in c:
+        obj = xexlib.BUILD / ("modules_" + src.stem + ".o")
+        cc = shutil.which("clang") or shutil.which("gcc")
+        r = subprocess.run([cc, "-c", "-O1", "-w", "-std=c11"] + includes + ["-o", str(obj), str(src)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+        objects.append(str(obj))
+    compiler = shutil.which("clang++") or shutil.which("g++")
+    r = subprocess.run([compiler, "-std=c++20", "-O1", "-Wall", "-DNOMINMAX"] + includes
+                       + ["-o", str(exe)] + [str(x) for x in cxx] + objects + ["-lpthread"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -564,6 +645,118 @@ class DaiTools(unittest.TestCase):
         # The runtime implements NtAllocateVirtualMemory; the report must say so.
         implemented = text.split("## Implemented", 1)[1]
         self.assertIn("`NtAllocateVirtualMemory`", implemented)
+
+    def test_module_registry(self):
+        """Inquisition's modules on the console's terms (warden_modules.cc): a launcher
+        and DLLs at their own bases, each with its own indirect-call table and window,
+        loaded once with DllMain at the first load and the last unload, procedures by
+        ordinal from the XEX table (else the PE directory) and by name from the PE one."""
+        d = self.dir / "modules"
+        d.mkdir(exist_ok=True)
+        main = 0x83000000
+        modules = {
+            # Its table counts from 80000000 (the field holds the top 16 bits), not from
+            # its image base: the reader must use the table's own.
+            "default.xex": dict(exports={"xex": (1, [0x02002010, 0, 0x02002400]),
+                                         "xex_base": 0x80000000}),
+            "DA3.Main.xex": dict(base=main, module_flags=0x08, entry=main + 0x2400,
+                                 exports={"xex": (1, [0x2100]),
+                                          "pe": [("ModuleInit", 0x2100), ("ModuleTick", 0x2400)]}),
+            "Engine.BuildInfo.xex": dict(base=0x8B000000, module_flags=0x08, entry=0,
+                                         exports={"pe": [("GetBuildInfo", 0x2000)]}),
+            "Overlap.xex": dict(base=0x82010000, module_flags=0x08),
+            "Clash.xex": dict(base=0x83800000, module_flags=0x08),
+            "High.xex": dict(base=0x8FFF0000, module_flags=0x08),
+        }
+        for name, options in modules.items():
+            blob, _image = build_xex(False, 0, self.ordinals, **options)
+            (d / name).write_bytes(blob)
+        (d / "names.txt").write_text("\n".join(modules) + "\n")
+        script = "\n".join([
+            "add %s %s" % (d, n) for n in modules] + [
+            "publish", "exec",
+            "handle -", "handle da3.main.xex",
+            "load game:\\DA3.Main.xex", "load game:\\da3.main.xex",
+            "proc da3.main.xex 1", "proc da3.main.xex 2",
+            "procname da3.main.xex ModuleTick", "procname da3.main.xex Nope",
+            "proc - 3", "proc - 1", "proc - 2",
+            "slot 0x82002000", "slot 0x83002400", "slot 0x8B004FFC", "slot 0x8B005000",
+            "slot 0x82001000", "slot 0x84000000", "slot 0x83802000",
+            "ldr da3.main.xex",
+            "unload da3.main.xex", "unload da3.main.xex", "unload da3.main.xex",
+            "proc da3.main.xex 1",
+            "load game:\\DA3.Main.xex",
+            "load d:\\Engine.BuildInfo.xex",
+            "proc engine.buildinfo.xex 0", "proc engine.buildinfo.xex 1",
+            "procname engine.buildinfo.xex GetBuildInfo",
+            "load game:\\Missing.xex", "load game:\\Overlap.xex",
+            "unload default.xex", "handle -",
+        ]) + "\n"
+        r = subprocess.run([str(build_modules_host())], input=script, capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout
+        expected = [
+            "layout default.xex exe 1 dll 0 base 82000000 size 18000 entry 82000400 code 82002000+3000 exports 2/0",
+            "added default.xex table 82020000",
+            "layout da3.main.xex exe 0 dll 1 base 83000000 size 18000 entry 83002400 code 83002000+3000 exports 1/2",
+            "added da3.main.xex table 83020000",
+            "layout engine.buildinfo.xex exe 0 dll 1 base 8B000000 size 18000 entry 00000000 code 8B002000+3000 exports 1/1",
+            "added engine.buildinfo.xex table 8B020000",
+            "add overlap.xex: overlap.xex (82010000-82036000) overlaps default.xex (82000000-82026000)",
+            "add clash.xex: clash.xex and da3.main.xex: code in the same 16 MB window",
+            "add high.xex: high.xex: its image and call table do not fit 80000000-8FFFFFFF",
+            "published",
+            "exec handle set count 1",
+            "handle - -> 00000000 set",
+            "handle da3.main.xex -> C000000F none",
+            # The first load: the image, its variables, then DllMain(handle, ATTACH, 0) -
+            # with the count already 1 and its own handle found, no lock held.
+            "bind 11 records, 6 type 0",
+            "call 83002400 (", ", 1, 0) count 1, own handle matches",
+            "load game:\\DA3.Main.xex -> 00000000 count 1",
+            "load game:\\da3.main.xex -> 00000000 count 2",
+            "proc da3.main.xex 1 -> 00000000 83002100",
+            "proc da3.main.xex 2 -> C0000263 00000000",
+            "procname da3.main.xex ModuleTick -> 00000000 83002400",
+            "procname da3.main.xex Nope -> C0000263 00000000",
+            "proc - 3 -> 00000000 82002400",
+            "proc - 1 -> 00000000 82002010",
+            "proc - 2 -> C0000263 00000000",
+            "slot 82002000 -> 82020000",
+            "slot 83002400 -> 83020800",
+            "slot 8B004FFC -> 8B025FF8",
+            "slot 8B005000 -> null",
+            "slot 82001000 -> null",
+            "slot 84000000 -> null",
+            "slot 83802000 -> null",
+            "base 83000000 size 18000 entry 83002400 count 2 name da3.main.xex self-linked 1",
+            "unload da3.main.xex -> 00000000 count 1",
+            # The last unload: DllMain(handle, DETACH, 0) while the module is still there.
+            ", 0, 0) count 0, own handle matches",
+            "unload da3.main.xex -> 00000000 count 0",
+            "unload da3.main.xex -> C0000008 count 0",
+            "proc da3.main.xex 1 -> C0000008 00000000",
+            "load d:\\Engine.BuildInfo.xex -> 00000000 count 1",
+            "proc engine.buildinfo.xex 0 -> 00000000 8B002000",
+            "proc engine.buildinfo.xex 1 -> C0000263 00000000",
+            "procname engine.buildinfo.xex GetBuildInfo -> 00000000 8B002000",
+            "load game:\\Missing.xex -> C000000F count 0",
+            "load game:\\Overlap.xex -> C000000F count 0",
+            "unload default.xex -> 00000000 count 1",
+        ]
+        at = 0
+        for line in expected:
+            found = out.find(line, at)
+            self.assertGreaterEqual(found, 0, "%r not after offset %d in:\n%s" % (line, at, out))
+            at = found + len(line)
+        # Loaded again after the last unload: read afresh, attached again, same entry.
+        self.assertEqual(out.count("1, 0) count 1, own handle matches"), 2, out)
+        lines = out.splitlines()
+        # Bound on each image load (Main twice, BuildInfo once); DllMain called for Main's
+        # two attaches and one detach, never for BuildInfo, which has no entry point.
+        self.assertEqual(sum(l.startswith("bind ") for l in lines), 3, out)
+        self.assertEqual(sum(l.startswith("call ") for l in lines), 3, out)
 
 
 class JavaCore(unittest.TestCase):

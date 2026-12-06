@@ -65,6 +65,16 @@ Xenia's Vulkan backend, as grafted by upstream (docs/GRAFT.md, EDRAM.md), with
 Inquisition's render targets, formats and shaders. Upstream's per-area fixes do not
 carry over; the method (frame captures, `compare_frames.py`) does.
 
+**Drivers on the Fold 5.** The inherited app already takes imported Vulkan drivers
+(libadrenotools `.zip` packages: a `meta.json` naming the library; Options -> Visual ->
+Experimental, `VulkanDrivers.java`, `warden_vulkan_loader.cc`), and upstream measured
+several Turnip builds on the same chip, Snapdragon 8 Gen 2 / Adreno 740
+(`docs/DRIVERS.md`). The owner has an "ETK Turnip 26.1.3" package for this phase. Its
+`meta.json` calls it an a6xx driver for the Adreno 650, but its device table includes
+the Adreno 730/740/750 (FD740), so it is a candidate for the Adreno 740. It is measured
+against the system driver once something draws, as `DRIVERS.md` did. Driver libraries
+are never committed (`.so` is under the material rule).
+
 ## Phase 4 - Android
 
 The inherited app shell, the on-device toolchain (PLAN Phase 12 upstream: the APK
