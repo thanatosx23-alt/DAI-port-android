@@ -719,6 +719,20 @@ def build_locale_host():
     return exe
 
 
+def build_regions_host():
+    """tools/regions_host.cc with the app's guest heap region map (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "regions_host"
+    sources = [xexlib.ROOT / "tools" / "regions_host.cc", cpp / "warden_regions.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_regions.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1338,6 +1352,53 @@ class DaiTools(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ["%s %d" % kv for kv in expected.items()])
+
+    def test_memory_regions(self):
+        """The guest heap's region map (warden_regions.cc): allocations and the free space
+        between them as NtQueryVirtualMemory reports them, from the asked-for page to the
+        region's end; sizes and protections; allocations over allocations; physical views."""
+        E = "70000000"
+        cases = [
+            ("add 10000 4000 4", None), ("add 20000 10000 404", None),
+            ("query FFFF " + E, "query F000 0 0 1000 10000 1 0"),
+            ("query 10000 " + E, "query 10000 10000 4 4000 1000 4 20000"),
+            ("query 12345 " + E, "query 12000 10000 4 2000 1000 4 20000"),
+            ("query 13FFF " + E, "query 13000 10000 4 1000 1000 4 20000"),
+            ("query 14000 " + E, "query 14000 0 0 C000 10000 1 0"),
+            ("query 30000 " + E, "query 30000 0 0 6FFD0000 10000 1 0"),
+            ("query 6FFFFFFF " + E, "query 6FFFF000 0 0 1000 10000 1 0"),
+            ("query 70000000 " + E, "query none"),
+            ("query 0 8000", "query 0 0 0 8000 10000 1 0"),
+            ("size 10000", "size 4000"), ("size 10001", "size 0"), ("size 20000", "size 10000"),
+            ("protect 2FFFF", "protect 404"), ("protect 30000", "protect 0"),
+            ("protect 1FFFF", "protect 0"), ("protect 10000", "protect 4"),
+            # over the middle of one: split in three
+            ("add 22000 2000 1", None),
+            ("query 21000 " + E, "query 21000 20000 404 1000 1000 404 20000"),
+            ("query 23000 " + E, "query 23000 22000 1 1000 1000 1 20000"),
+            ("query 25000 " + E, "query 25000 24000 404 B000 1000 404 20000"),
+            ("size 24000", "size C000"),
+            # over several, from before the first to inside the last
+            ("add 1F000 6000 2", None),
+            ("query 1F800 " + E, "query 1F000 1F000 2 6000 1000 2 20000"),
+            ("size 25000", "size B000"), ("size 24000", "size 0"), ("size 22000", "size 0"),
+            ("protect 24FFF", "protect 2"), ("protect 25000", "protect 404"),
+            # inside a bigger one that starts before it
+            ("add 10800 800 2", None),
+            ("size 10000", "size 800"), ("size 11000", "size 3000"), ("protect 10C00", "protect 2"),
+            ("protect 117FF", "protect 4"),
+            # exactly over one
+            ("add 11000 3000 8", None), ("size 11000", "size 3000"), ("protect 13FFF", "protect 8"),
+            ("add 40000 0 4", None), ("size 40000", "size 0"),
+            ("query 30000 " + E, "query 30000 0 0 6FFD0000 10000 1 0"),  # no empty region
+            ("physical A0000000", "physical 0"),
+            ("physical A0001000", "physical 1000"), ("physical E1234567", "physical 1234567"),
+            ("physical 9FFFFFFF", "physical none"), ("physical C0000000", "physical 0"),
+        ]
+        r = subprocess.run([str(build_regions_host())], input="\n".join(c for c, _ in cases) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [e for _, e in cases if e is not None])
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

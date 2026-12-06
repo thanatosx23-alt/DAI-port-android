@@ -54,7 +54,12 @@ struct Heap {
   uint32_t physical_next = 0;
   uint64_t allocated = 0;
   uint32_t allocations = 0;
+  regions::Map virtual_regions;
+  regions::Map physical_regions;
 };
+
+constexpr uint32_t kVirtualSpaceEnd = 0x80000000;
+constexpr uint32_t kPhysicalSpaceEnd = 0x20000000;
 
 Heap& TheHeap() {
   static Heap heap;
@@ -69,7 +74,7 @@ uint32_t RoundUp(uint32_t value, uint32_t granularity) {
 
 uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
                              uint32_t granularity, uint32_t& out_base,
-                             uint32_t& out_size) {
+                             uint32_t& out_size, uint32_t protect) {
   if (!size) {
     return kStatusInvalidParameter;
   }
@@ -91,6 +96,7 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
     out_size = rounded;
     heap.allocated += rounded;
     ++heap.allocations;
+    heap.virtual_regions.Add(out_base, out_size, protect);
     return kStatusSuccess;
   }
 
@@ -108,6 +114,7 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
   out_size = rounded;
   heap.allocated += rounded;
   ++heap.allocations;
+  heap.virtual_regions.Add(out_base, out_size, protect);
   return kStatusSuccess;
 }
 
@@ -123,7 +130,7 @@ constexpr uint32_t kPhysicalBase = 0x00100000;
 constexpr uint32_t kPhysicalEnd = 0x1FF00000;
 
 uint32_t AllocatePhysicalMemory(uint32_t size, uint32_t granularity,
-                               uint32_t& out_base, uint32_t& out_size) {
+                               uint32_t& out_base, uint32_t& out_size, uint32_t protect) {
   if (!size) {
     return kStatusInvalidParameter;
   }
@@ -147,6 +154,7 @@ uint32_t AllocatePhysicalMemory(uint32_t size, uint32_t granularity,
   out_size = rounded;
   heap.allocated += rounded;
   ++heap.allocations;
+  heap.physical_regions.Add(out_base, out_size, protect);
   return kStatusSuccess;
 }
 
@@ -156,6 +164,48 @@ void PhysicalMemoryUsage(uint32_t& in_use, uint32_t& available) {
   const uint32_t next = heap.physical_next ? heap.physical_next : kPhysicalBase;
   in_use = next - kPhysicalBase;
   available = next < kPhysicalEnd ? kPhysicalEnd - next : 0;
+}
+
+std::optional<regions::Info> QueryGuestMemory(uint32_t address) {
+  Heap& heap = TheHeap();
+  std::lock_guard<std::mutex> lock(heap.mutex);
+  if (address < kVirtualSpaceEnd) {
+    return heap.virtual_regions.Query(address, kVirtualSpaceEnd);
+  }
+  const auto physical = regions::Physical(address);
+  if (!physical) {
+    return std::nullopt;
+  }
+  auto info = heap.physical_regions.Query(*physical, kPhysicalSpaceEnd);
+  if (info) {
+    // Answered in the view the title asked through.
+    const uint32_t view = address - *physical;
+    info->base += view;
+    if (info->state == regions::kMemCommit) {
+      info->allocation_base += view;
+    }
+  }
+  return info;
+}
+
+uint32_t GuestAllocationSize(uint32_t address) {
+  Heap& heap = TheHeap();
+  std::lock_guard<std::mutex> lock(heap.mutex);
+  if (address < kVirtualSpaceEnd) {
+    return heap.virtual_regions.SizeAt(address);
+  }
+  const auto physical = regions::Physical(address);
+  return physical ? heap.physical_regions.SizeAt(*physical) : 0;
+}
+
+uint32_t GuestAddressProtect(uint32_t address) {
+  Heap& heap = TheHeap();
+  std::lock_guard<std::mutex> lock(heap.mutex);
+  if (address < kVirtualSpaceEnd) {
+    return heap.virtual_regions.ProtectAt(address);
+  }
+  const auto physical = regions::Physical(address);
+  return physical ? heap.physical_regions.ProtectAt(*physical) : 0;
 }
 
 std::string GuestHeapReport() {
@@ -233,7 +283,7 @@ PPC_FUNC(__imp__NtAllocateVirtualMemory) {
   uint32_t out_base = 0;
   uint32_t out_size = 0;
   const uint32_t status = warden::AllocateGuestMemory(
-      requested_base, requested_size, granularity, out_base, out_size);
+      requested_base, requested_size, granularity, out_base, out_size, ctx.r6.u32);
   if (status == 0) {
     StoreBe32(base_slot, out_base);
     StoreBe32(size_slot, out_size);

@@ -689,7 +689,7 @@ PPC_FUNC(__imp__MmAllocatePhysicalMemoryEx) {
     granularity = alignment;
   }
   const uint32_t status =
-      warden::AllocatePhysicalMemory(size, granularity, out_base, out_size);
+      warden::AllocatePhysicalMemory(size, granularity, out_base, out_size, ctx.r5.u32);
   const uint32_t result = status == 0 ? (0xA0000000u + out_base) : 0u;
   XELOGI("MmAllocatePhysicalMemoryEx(size {:X}, align {:X}) -> {:08X}", size,
          alignment, result);

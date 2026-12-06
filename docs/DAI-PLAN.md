@@ -235,6 +235,20 @@ while no translated code exists:
     reported incomplete.
   - **`XamLoaderSetLaunchData` / `XamLoaderGetLaunchData`:** kept for the current run,
     up to 1 KB. A relaunch ends the process here, so nothing survives it.
+- **Memory queries (done).** `NtQueryVirtualMemory`, `MmQueryAllocationSize`,
+  `MmQueryAddressProtect`, `MmFreePhysicalMemory` and `MmMapIoSpace` were missing.
+  - **The region map:** the guest heap now records every virtual and physical
+    allocation, with its protection, in `warden_regions.cc`. It answers "which region
+    holds this address" from the page asked about to the region's end, including the
+    free space between allocations. Allocating over an existing allocation splits or
+    trims it.
+  - **Physical memory** is answered in whichever of the 0xA0000000, 0xC0000000 and
+    0xE0000000 views the title asked through.
+  - **Tests:** `test_memory_regions` (`tools/regions_host.cc`). Every mutation tried
+    is caught, apart from two that behave identically.
+  - **The binding** (`warden_imports_memory.cc`) is syntax-checked only.
+  - **`MmFreePhysicalMemory`** keeps the memory, as `NtFreeVirtualMemory` does.
+    **`MmMapIoSpace`** returns 0: there are no device registers.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 
