@@ -137,6 +137,25 @@ public final class Xdvdfs {
     }
 
     /** Resolve a path case-insensitively, as the console does; null if absent. */
+    /** Random access inside one file, for the package reader. */
+    public Stfs.ReadAt reader(String path) throws IOException {
+        final Entry e = resolve(path);
+        if (e == null || e.isDirectory()) {
+            throw new FileNotFoundException(path);
+        }
+        final long start = base + e.sector * SECTOR;
+        final long size = e.size;
+        return new Stfs.ReadAt() {
+            @Override
+            public byte[] read(long offset, int length) throws IOException {
+                if (offset < 0 || length < 0 || offset + length > size) {
+                    throw new IOException("read past the end of " + e.name);
+                }
+                return source.read(start + offset, length);
+            }
+        };
+    }
+
     public Entry resolve(String path) throws IOException {
         String[] parts = path.replace('\\', '/').split("/");
         long sector = rootSector;

@@ -104,6 +104,15 @@ public final class Assessment {
         return out;
     }
 
+    /** A content package on the disc (Content/...): its header and what it holds. */
+    public static final class PackageInfo {
+        public String path;
+        public long size;
+        public Stfs.Package header;
+        public String error;      // not readable as a package at all
+        public Assessment contents;  // its files surveyed as a disc's are; null if not listed
+    }
+
     public String sourceName;
     public long sourceBytes;
     public boolean isDisc;
@@ -114,6 +123,7 @@ public final class Assessment {
     public Map<String, List<String>> engineMarkers = new TreeMap<String, List<String>>();
     public List<Xdvdfs.FileEntry> largest = new ArrayList<Xdvdfs.FileEntry>();
     public List<Executable> executables = new ArrayList<Executable>();
+    public List<PackageInfo> packages = new ArrayList<PackageInfo>();
     /**
      * The game's whole import surface: launcher and title modules together, each import
      * once. Null when there is no launcher. Its path names the executables it covers.
@@ -155,6 +165,7 @@ public final class Assessment {
             progress.update("Listing the disc", 0.05f);
             List<Xdvdfs.FileEntry> files = disc.walk();
             survey(a, files);
+            packages(a, disc, files, progress);
 
             List<Xdvdfs.FileEntry> exes = new ArrayList<Xdvdfs.FileEntry>();
             for (Xdvdfs.FileEntry f : files) {
@@ -206,6 +217,41 @@ public final class Assessment {
         }
         progress.update("Done", 1f);
         return a;
+    }
+
+    /**
+     * Content packages under Content/: an install disc keeps the game's data in them
+     * (Inquisition's first disc: four packages, 6.8 GiB). Header and file table only.
+     */
+    private static void packages(Assessment a, Xdvdfs disc, List<Xdvdfs.FileEntry> files,
+                                 Progress progress) {
+        for (Xdvdfs.FileEntry f : files) {
+            if (progress.cancelled()) return;
+            if (!f.path.toLowerCase(Locale.ROOT).startsWith("content/") || f.size < Stfs.HEADER_READ) {
+                continue;
+            }
+            progress.update("Reading package " + f.path, 0.07f);
+            PackageInfo p = new PackageInfo();
+            p.path = f.path;
+            p.size = f.size;
+            try {
+                p.header = Stfs.open(disc.reader(f.path), f.size);
+                if (p.header.error == null) {
+                    List<Xdvdfs.FileEntry> inside = new ArrayList<Xdvdfs.FileEntry>();
+                    for (Stfs.File x : p.header.files) {
+                        inside.add(new Xdvdfs.FileEntry(x.path, x.size));
+                    }
+                    p.contents = new Assessment();
+                    p.contents.sourceName = f.path;
+                    survey(p.contents, inside);
+                }
+            } catch (Stfs.StfsException e) {
+                p.error = e.getMessage();
+            } catch (IOException e) {
+                p.error = "read error: " + e.getMessage();
+            }
+            a.packages.add(p);
+        }
     }
 
     private static boolean isSystemUpdate(String path) {

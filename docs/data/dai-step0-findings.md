@@ -3,8 +3,8 @@
 From DAI Assess 0.1.0, run on a Galaxy Z Fold 5 against both discs of the Xbox 360
 *Dragon Age: Inquisition* (World release, version 0.0.0.14, no title update). Structure
 only: IDs, header fields, import names, file counts. The 0.1.0 report counted each
-function import twice (see "Import gap" below); the numbers here are corrected. 0.2.0
-of the app produces them directly.
+function import twice (see "Import gap" below); the numbers here are corrected, and a
+0.2.0 run on the same discs produced the same ones directly.
 
 ## Identity and layout
 
@@ -17,9 +17,22 @@ of the app produces them directly.
 | data | 10 files without an extension, 6.84 GiB | 57 `.sb` (6.69 GiB) + 58 `.toc` |
 | executables | 28 `.xex`, 97.0 MiB | the same 28, same sizes and versions |
 
-Both discs carry the same executables, so either disc can be used for them. The engine
-markers say Frostbite (superbundles `.sb` with `.toc` tables); disc 1 keeps its bulk in
-extensionless files.
+Both discs carry the same executables, so either disc can be used for them.
+
+**Disc 2 is the play disc:** Frostbite superbundles in the open, under `Data/Xenon/`.
+The largest are `loc/en.sb` (1.71 GiB, English voice and text), `locfacefx/en.sb`
+(462 MiB, facial animation for it), and per-level superbundles under `da3/layouts/`
+(Skyhold's `inquisitorbase2/mainbase` 439 MiB, the Hinterlands, Redcliffe, the Exalted
+Plains, the Winter Palace, Adamant, the Arbor Wilds, ...).
+
+**Disc 1 is the install disc:** 6.84 GiB in four files under
+`Content/0000000000000000/45410997/00000002/` (1.89, 1.75, 1.72 and 1.41 GiB). That is
+the console's own content layout (title 45410997, content type 2, "marketplace
+content"): packages the console copies to its storage and mounts, as it does
+downloadable content. So the game reads data from both discs: the installed packages
+and the play disc. DAI Assess 0.3.0 reads these packages' headers and file tables; the
+inherited runtime already has an STFS reader (`warden_stfs.cc`) and mounts Origins' DLC
+packages (`warden_dlc.cc`), which is the route these would take.
 
 ## The game is four modules, not one executable
 
@@ -56,6 +69,9 @@ A function import has two records in an XEX, its address (type 0) and its thunk
 (type 1). 0.1.0 treated every type 0 record as a separate "variable" import and reported
 most of them missing: of 781 "missing" entries across the four modules, 325 were the
 address records of functions the runtime implements. Corrected:
+
+Measured by 0.2.0, each import once: **335 imports in the whole game (322 functions, 13
+variables), 173 implemented by the inherited runtime, 162 missing.**
 
 | | really missing |
 |---|---:|

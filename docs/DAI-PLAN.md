@@ -9,6 +9,8 @@ discs read; the loader reads every executable. The game is a launcher plus three
 (DA3.Main 31 MiB, DA3.Splash 17 MiB, Engine.BuildInfo), about 49 MiB of image in all;
 162 imports missing from the inherited runtime, module loading (`XexLoadImage`) among
 them. Phase 1 therefore maps four images, and Phase 2 starts with module loading.
+Disc 1 is an install disc (four content packages, 6.8 GiB) and disc 2 the play disc
+(superbundles): the runtime has to mount the packages as well as serve the disc.
 
 Run on your own disc(s): `tools/dai/disc_info.py`, `xex_info.py --image`,
 `import_gap.py --compare <Origins>` (README, "Running the assessment").

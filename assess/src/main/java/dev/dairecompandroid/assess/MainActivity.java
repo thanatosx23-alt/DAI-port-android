@@ -28,6 +28,7 @@ import android.widget.Toast;
 import dev.dairecompandroid.assess.core.Assessment;
 import dev.dairecompandroid.assess.core.Bytes;
 import dev.dairecompandroid.assess.core.Report;
+import dev.dairecompandroid.assess.core.Stfs;
 import dev.dairecompandroid.assess.core.Xdvdfs;
 import dev.dairecompandroid.assess.core.Xex;
 import java.io.InputStream;
@@ -639,9 +640,48 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
         for (Xdvdfs.FileEntry f : a.largest) {
             largest.addView(Ui.field(this, f.path, Bytes.size(f.size), false));
         }
+        packageCards(a);
         LinearLayout where = addCard("Disc");
         where.addView(Ui.field(this, "Image size", Bytes.size(a.sourceBytes), false));
         where.addView(Ui.field(this, "Game partition", "0x" + Long.toHexString(a.partitionBase).toUpperCase(), true));
+    }
+
+    /** Content packages (an install disc's data): header, then what each holds. */
+    private void packageCards(Assessment a) {
+        if (a.packages.isEmpty()) return;
+        int i = 0;
+        for (Assessment.PackageInfo p : a.packages) {
+            String file = p.path.substring(p.path.lastIndexOf('/') + 1);
+            LinearLayout card = addCard("Package " + file + " · " + Bytes.size(p.size));
+            if (p.header == null) {
+                card.addView(Ui.text(this, p.error, 15, Ui.BAD, false));
+                continue;
+            }
+            Stfs.Package h = p.header;
+            card.addView(Ui.field(this, "Format", h.magic.trim() + (h.svod ? " · SVOD" : " · STFS"), true));
+            card.addView(Ui.field(this, "Content", h.contentTypeName(), false));
+            card.addView(Ui.field(this, "Title ID", h.titleId, true));
+            if (!h.displayName.isEmpty()) card.addView(Ui.field(this, "Name", h.displayName, false));
+            if (h.error != null) {
+                card.addView(Ui.text(this, h.error, 14, Ui.TEXT_DIM, false));
+                continue;
+            }
+            Assessment c = p.contents;
+            String engine = c.engineMarkers.isEmpty() ? "" : " · " + c.engineMarkers.keySet().iterator().next();
+            card.addView(Ui.field(this, "Holds", c.fileCount + " files, " + Bytes.size(c.totalBytes) + engine, false));
+            Widgets.Bars bars = new Widgets.Bars(this);
+            for (int t = 0; t < Math.min(6, c.types.size()); t++) {
+                Assessment.TypeStat ts = c.types.get(t);
+                bars.items.add(new Widgets.Bars.Item(ts.extension + "  ·  " + ts.files, ts.bytes,
+                        Bytes.size(ts.bytes), Ui.SERIES[(i + t) % Ui.SERIES.length]));
+            }
+            card.addView(bars);
+            for (int t = 0; t < Math.min(4, c.largest.size()); t++) {
+                Xdvdfs.FileEntry f = c.largest.get(t);
+                card.addView(Ui.field(this, f.path, Bytes.size(f.size), false));
+            }
+            i++;
+        }
     }
 
     private void executablePage() {

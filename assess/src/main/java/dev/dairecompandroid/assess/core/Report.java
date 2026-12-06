@@ -48,6 +48,7 @@ public final class Report {
                     s.append("- `").append(f.path).append("` ").append(Bytes.size(f.size)).append("\n");
                 }
             }
+            packages(s, a);
             Assessment same = sameExecutables(discs, a);
             if (same != null) {
                 s.append("\nIts executables are the same as on ").append(same.sourceName)
@@ -90,6 +91,45 @@ public final class Report {
             }
         }
         return s.toString();
+    }
+
+    private static void packages(StringBuilder s, Assessment a) {
+        if (a.packages.isEmpty()) return;
+        s.append("\n### Content packages (").append(a.packages.size()).append(")\n\n");
+        s.append("| file | size | format | content type | title | name | files |\n|---|---:|---|---|---|---|---:|\n");
+        for (Assessment.PackageInfo p : a.packages) {
+            s.append("| `").append(p.path.substring(p.path.lastIndexOf('/') + 1)).append("` | ")
+                    .append(Bytes.size(p.size)).append(" | ");
+            if (p.header == null) {
+                s.append(p.error).append(" | | | | |\n");
+                continue;
+            }
+            Stfs.Package h = p.header;
+            s.append(h.magic.trim()).append(h.svod ? " SVOD" : " STFS").append(" | ")
+                    .append(h.contentTypeName()).append(" | ").append(h.titleId).append(" | ")
+                    .append(h.displayName.replace("|", "/")).append(" | ")
+                    .append(h.error != null ? h.error : String.valueOf(h.files.size())).append(" |\n");
+        }
+        for (Assessment.PackageInfo p : a.packages) {
+            Assessment c = p.contents;
+            if (c == null) continue;
+            s.append("\n#### `").append(p.path.substring(p.path.lastIndexOf('/') + 1)).append("`: ")
+                    .append(c.fileCount).append(" files, ").append(Bytes.size(c.totalBytes));
+            for (Map.Entry<String, List<String>> e : c.engineMarkers.entrySet()) {
+                s.append("; ").append(e.getKey()).append(" (").append(join(e.getValue())).append(")");
+            }
+            s.append("\n\n| type | files | size |\n|---|---:|---:|\n");
+            for (int i = 0; i < Math.min(10, c.types.size()); i++) {
+                Assessment.TypeStat t = c.types.get(i);
+                s.append("| `").append(t.extension).append("` | ").append(t.files).append(" | ")
+                        .append(Bytes.size(t.bytes)).append(" |\n");
+            }
+            s.append("\nLargest:\n\n");
+            for (int i = 0; i < Math.min(8, c.largest.size()); i++) {
+                Xdvdfs.FileEntry f = c.largest.get(i);
+                s.append("- `").append(f.path).append("` ").append(Bytes.size(f.size)).append("\n");
+            }
+        }
     }
 
     /** An earlier disc whose executables match this one's, or null. */

@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -284,6 +285,97 @@ def build_disc(files):
     return bytes(out)
 
 
+# ------------------------------------------------------------------ STFS packages
+
+STFS_BASE = 0xA000  # header size 0x971A, rounded up to a block
+
+
+def stfs_block_offset(index):
+    """The file position of data block `index` (warden_stfs.cc's BlockOffset)."""
+    block = index
+    for level in (170, 170 * 170, 170 ** 3):
+        block += (index + level) // level
+        if index < level:
+            break
+    return STFS_BASE + (block << 12)
+
+
+def stfs_hash_table(index):
+    if index < 170:
+        return 0
+    t = (index // 170) * 171 + index // (170 * 170) + 1
+    return t + 1 if index >= 170 * 170 else t
+
+
+def build_stfs(files, table_blocks_at=(200, 5), total_blocks=420, content_type=2,
+               name="DAI selftest content", volume_type=0, orphan=False):
+    """A read-only (LIVE) STFS package whose file table lists `files` [(path, size)],
+    folders created as needed, over len(table_blocks_at) table blocks chained through
+    the hash tables - the first past the first level-0 group, so the offset arithmetic
+    of both levels is used. Contents are not stored: the readers here list, not read."""
+    entries, folders = [], {"": 0xFFFF}
+    for path, size in files:
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            folder = "/".join(parts[:depth])
+            if folder not in folders:
+                entries.append((parts[depth - 1], True, folders["/".join(parts[:depth - 1])], 0))
+                folders[folder] = len(entries) - 1
+        entries.append((parts[-1], False, folders["/".join(parts[:-1])], size))
+    if orphan:
+        entries.append(("lost.bin", False, 0x7777, 10))
+    assert len(entries) <= 64 * len(table_blocks_at)
+    size = stfs_block_offset(total_blocks) + 0x1000
+    pkg = bytearray(size)
+    pkg[0:4] = b"LIVE"
+    struct.pack_into(">IIII", pkg, 0x340, 0x971A, content_type, 0, 0)
+    struct.pack_into(">I", pkg, 0x354, MEDIA_ID)
+    struct.pack_into(">I", pkg, 0x360, TITLE_ID)
+    vd = 0x379
+    pkg[vd] = 0x24
+    pkg[vd + 2] = 1  # read-only
+    struct.pack_into("<H", pkg, vd + 3, len(table_blocks_at))
+    pkg[vd + 5:vd + 8] = table_blocks_at[0].to_bytes(3, "little")
+    struct.pack_into(">I", pkg, vd + 0x1C, total_blocks)
+    struct.pack_into(">I", pkg, 0x3A9, volume_type)
+    pkg[0x411:0x411 + 2 * len(name)] = name.encode("utf-16-be")
+    for n, block in enumerate(table_blocks_at):
+        nxt = table_blocks_at[n + 1] if n + 1 < len(table_blocks_at) else 0xFFFFFF
+        at = STFS_BASE + (stfs_hash_table(block) << 12) + (block % 170) * 0x18
+        struct.pack_into(">I", pkg, at + 0x14, 0x80000000 | nxt)
+        off = stfs_block_offset(block)
+        for j, (ename, is_dir, parent, fsize) in enumerate(entries[64 * n:64 * (n + 1)]):
+            e = off + j * 0x40
+            raw = ename.encode()
+            pkg[e:e + len(raw)] = raw
+            pkg[e + 40] = len(raw) | (0x80 if is_dir else 0x40)
+            pkg[e + 47:e + 50] = (300).to_bytes(3, "little")
+            struct.pack_into(">HI", pkg, e + 50, parent, fsize)
+    return bytes(pkg)
+
+
+def stfs_files():
+    """Frostbite-like contents, more entries than one table block holds."""
+    files = [("Data/layout.toc", 6000), ("Data/initfs_Xenon", 900)]
+    for i in range(40):
+        files.append(("Data/Win32/da3/level_%02d.sb" % i, 1000 + 37 * i))
+        files.append(("Data/Win32/da3/level_%02d.toc" % i, 200 + i))
+    return files
+
+
+def build_stfs_host():
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "stfs_host"
+    sources = [xexlib.ROOT / "tools" / "stfs_host.cc", cpp / "warden_stfs.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -489,6 +581,23 @@ class JavaCore(unittest.TestCase):
                 (d / (name + ".bin")).write_bytes(data)
                 manifest.append("lzx\t%s.lzx\t%s.bin\t%d" % (name, name, 1 << bits))
 
+            # Content packages: the inherited C++ reader is the reference listing.
+            host = build_stfs_host()
+            for name, pkg, want in [("pkg", build_stfs(stfs_files()), None),
+                                    ("pkg-orphan", build_stfs(stfs_files(), orphan=True),
+                                     "entry before its folder"),
+                                    ("pkg-svod", build_stfs(stfs_files(), volume_type=1), "SVOD")]:
+                (d / (name + ".bin")).write_bytes(pkg)
+                r = subprocess.run([str(host), str(d / (name + ".bin"))], capture_output=True, text=True)
+                if want is None:
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    (d / (name + ".txt")).write_text(r.stdout)
+                    manifest.append("stfs\t%s.bin\t-\t%s.txt" % (name, name))
+                else:
+                    self.assertNotEqual(r.returncode, 0)
+                    self.assertIn(want, r.stderr)
+                    manifest.append("stfs-error\t%s.bin\t-\t%s" % (name, want))
+
             # As on Inquisition's discs: a launcher, a title module it loads (same title
             # ID, one import of its own), and the console's dashboard update.
             blob, _ = build_xex(True, 2, ordinals, lzx={})
@@ -499,6 +608,9 @@ class JavaCore(unittest.TestCase):
             dash, _ = build_xex(False, 0, ordinals, title_id=0xFFFE07D1, pe_name="dash.exe")
             disc = build_disc({"default.xex": blob, "Game.Main.xex": module,
                                "$SystemUpdate/dash.xex": dash,
+                               "Content/4541FFFE00000000":  # one folder level: build_disc's limit
+                              
+                                   build_stfs(stfs_files()),
                                "Data/initfs_Xenon": b"\0" * 100,
                                "Data/layout.toc": b"\0" * 300, "Data/Win32.sb": b"\0" * 5000,
                                "Data/cas_01.cas": b"\0" * 9000})
@@ -508,7 +620,7 @@ class JavaCore(unittest.TestCase):
             implemented = sum(1 for _lib, n, k in IMPORTS if have(n, k))
             title = set(IMPORTS) | set(module_imports)
             title_done = sum(1 for _lib, n, k in title if have(n, k))
-            manifest.append("disc\tdisc.iso\t-\t7;%08X;[Frostbite];%d;%d;%s;%d;%d"
+            manifest.append("disc\tdisc.iso\t-\t8;%08X;[Frostbite];%d;%d;%s;%d;%d"
                             % (TITLE_ID, implemented, len(IMPORTS) - implemented,
                                "launcher,title module,system update",
                                title_done, len(title) - title_done))

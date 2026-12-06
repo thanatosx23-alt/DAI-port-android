@@ -46,6 +46,8 @@ public final class CoreSelfTest {
                     case "xex-error": checkXexError(dir, f); break;
                     case "lzx": checkLzx(dir, f); break;
                     case "disc": checkDisc(dir, f, catalog); break;
+                    case "stfs": checkStfs(dir, f); break;
+                    case "stfs-error": checkStfsError(dir, f); break;
                     default: throw new AssertionError("unknown case " + f[0]);
                 }
                 System.out.println("PASS " + label);
@@ -149,13 +151,54 @@ public final class CoreSelfTest {
                     @Override public boolean cancelled() { return false; }
                 });
             }
+            check("packages", a.packages.size(), 1);
+            Assessment.PackageInfo pkg = a.packages.get(0);
+            if (pkg.contents == null) throw new AssertionError("package not listed: " + pkg.error + " " + pkg.header.error);
+            check("package files", pkg.contents.fileCount, 82);
+            check("package engine", pkg.contents.engineMarkers.keySet().toString(), "[Frostbite]");
             String md = Report.markdown(java.util.Arrays.asList(a, again), "test");
             for (String need : new String[] {"Import gap:", want[1], "The game's imports",
                     "Console system update (1 executables)", "title module",
-                    "same as on"}) {
+                    "same as on", "Content packages (1)", "LIVE STFS | marketplace content",
+                    "82 files"}) {
                 if (!md.contains(need)) throw new AssertionError("report lacks \"" + need + "\"");
             }
         }
+    }
+
+    private static Stfs.Package openPackage(File dir, String name) throws Exception {
+        final byte[] b = read(dir, name);
+        return Stfs.open(new Stfs.ReadAt() {
+            @Override
+            public byte[] read(long offset, int length) {
+                return Arrays.copyOfRange(b, (int) offset, (int) offset + length);
+            }
+        }, b.length);
+    }
+
+    /** The same listing, line for line, as tools/stfs_host.cc prints from warden_stfs.cc. */
+    private static void checkStfs(File dir, String[] f) throws Exception {
+        Stfs.Package p = openPackage(dir, f[1]);
+        if (p.error != null) throw new AssertionError(p.error);
+        StringBuilder s = new StringBuilder();
+        s.append("MAGIC\t").append(p.magic).append("\nTITLE\t").append(p.titleId)
+                .append("\nMEDIA\t").append(p.mediaId).append("\nTYPE\t")
+                .append(Bytes.hex32(p.contentType & 0xFFFFFFFFL)).append('\n');
+        for (Stfs.File x : p.files) {
+            s.append("FILE\t").append(x.size).append('\t').append(x.path).append('\n');
+        }
+        String want = new String(read(dir, f[3]), StandardCharsets.UTF_8);
+        check("listing", s.toString(), want);
+        check("name", p.displayName, "DAI selftest content");
+        check("type name", p.contentTypeName(), "marketplace content");
+    }
+
+    private static void checkStfsError(File dir, String[] f) throws Exception {
+        Stfs.Package p = openPackage(dir, f[1]);
+        if (p.error == null || !p.error.contains(f[3])) {
+            throw new AssertionError("expected an error with \"" + f[3] + "\", got " + p.error);
+        }
+        if (!p.files.isEmpty()) throw new AssertionError("a failed table must list nothing");
     }
 
     private static void check(String what, Object got, Object want) {
