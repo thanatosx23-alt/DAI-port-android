@@ -42,7 +42,7 @@ same `Data/Xenon/` tree as the play disc:
 | `...00000000` | 19 | `chunks0.sb` 1.45 GiB; creatures (four bundles, 219 MiB), character creation `chargen.sb` 50.5 MiB, `chargennpc`, `baseappearances`; the only `.cat` (16 B) |
 | `...00000001` | 12 | `chunks1.sb` 1.34 GiB; `itemappearances.sb` 473 MiB (+ `_00`), `abilities.sb`, `ambientencounters.sb` |
 | `...00000002` | 6 | `chunks2.sb` 1.29 GiB; `locfacefx/en.sb` 462.2 MiB |
-| `...00000003` | 68 | 33 bundles, 1.40 GiB: the Frostback Mountains (Haven, its launch variant, the finale), the four multiplayer maps (`thematiclevels/the_*_5x0`), `propsets_02` |
+| `...00000003` | 68 | 33 bundles, 1.40 GiB: the Frostback Mountains (Haven, its launch variant, the finale), four `thematiclevels/the_*_5x0` maps (storm coast, desert, bog, water ruins; probably multiplayer, not confirmed), `propsets_02` |
 
 What this means:
 
