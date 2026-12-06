@@ -676,6 +676,21 @@ def build_content_path_host():
     return exe
 
 
+def build_crypt_host():
+    """tools/crypt_host.cc with the app's XeCryptSha (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    sha = xexlib.ROOT / "third_party" / "XenonRecomp" / "thirdparty" / "TinySHA1"
+    exe = xexlib.BUILD / "crypt_host"
+    sources = [xexlib.ROOT / "tools" / "crypt_host.cc", cpp / "warden_crypt.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_crypt.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-I", str(sha),
+                            "-o", str(exe)] + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1207,6 +1222,35 @@ class DaiTools(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), [e for _, e in cases])
+
+    def test_xecrypt_sha(self):
+        """XeCryptSha (warden_crypt.cc): SHA-1 over three buffers in turn, null or empty
+        ones skipped, the digest cut to the output size (at most 20 bytes), against
+        hashlib - across block boundaries."""
+        rng = __import__("random").Random(5)
+        cases = []
+        for a_len, b_len, c_len, out in [(0, 0, 0, 20), (3, 0, 0, 20), (55, 1, 0, 20), (56, 0, 8, 20),
+                                         (63, 1, 64, 20), (64, 64, 64, 20), (100, 27, 1000, 20),
+                                         (5, 5, 5, 8), (5, 5, 5, 0), (5, 5, 5, 32)]:
+            a, b, c = (bytes(rng.randrange(256) for _ in range(n)) for n in (a_len, b_len, c_len))
+            cases.append((a, b, c, out, a_len == 0))
+        lines = []
+        for a, b, c, out, null_a in cases:
+            hexes = ["-" if (null_a and x is a) else (x.hex() or "-") for x in (a, b, c)]
+            lines.append("sha %s %s %s %d" % (hexes[0], hexes[1], hexes[2], out))
+        # a null buffer with a size is skipped (the console would fault)
+        lines.append("sha null9 %s - 20" % b"abc".hex())
+        r = subprocess.run([str(build_crypt_host())], input="\n".join(lines) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = r.stdout.splitlines()
+        self.assertEqual(len(got), len(cases) + 1)
+        self.assertEqual(got[-1], "sha " + hashlib.sha1(b"abc").hexdigest() + "ee" * 4)
+        for line, (a, b, c, out, _n) in zip(got, cases):
+            digest = hashlib.sha1(a + b + c).digest()
+            written = min(out, 20)
+            expected = digest[:written] + b"\xee" * (out + 4 - written)
+            self.assertEqual(line, "sha " + expected.hex(), (len(a), len(b), len(c), out))
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

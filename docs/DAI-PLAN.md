@@ -174,6 +174,20 @@ while no translated code exists:
     only.
   - **Binding:** `warden_imports_pool.cc` is the binding, with one pool behind a lock
     (`warden_guest_pool.h`). It is syntax-checked only.
+- **Small kernel calls (done).** These are in `warden_imports_misc.cc`, which is
+  syntax-checked only:
+  - **`XeCryptSha`:** SHA-1 over up to three buffers, cut to the output size
+    (`warden_crypt.cc`, using the TinySHA1 the XEX reader already uses). It is checked
+    against hashlib by `test_xecrypt_sha` (`tools/crypt_host.cc`).
+  - **Calls with nothing to do here:**
+    - `KeEnterCriticalRegion` and `KeLeaveCriticalRegion`: no kernel APCs are delivered.
+    - `KeLockL2` and `KeUnlockL2`: host caches can't be locked.
+    - `KeSetCurrentProcessType`: there is one process.
+    - `KeEnableFpuExceptions`: translated code takes no traps.
+  - **`KeQueryBasePriorityThread` / `KeSetBasePriorityThread`:** kept per thread
+    object, so the title reads back what it set. Host scheduling is unchanged.
+  - **`KeBugCheck` / `KeBugCheckEx`:** logged with the guest call chain, then the
+    thread stops, as an uncaught raise does.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 
