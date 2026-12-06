@@ -898,6 +898,19 @@ uint32_t ReadInto(GuestFile& file, uint8_t* base, uint32_t buffer, uint32_t leng
     bytes_read += uint32_t(got);
   }
   file.position = position;
+  // WARDEN_READ_LOG=<file>: every read's host path, offset and length, one per line,
+  // so the exact bytes a run touched can be copied elsewhere to replay it.
+  static FILE* read_log = [] {
+    const char* path = getenv("WARDEN_READ_LOG");
+    return path ? fopen(path, "a") : static_cast<FILE*>(nullptr);
+  }();
+  if (read_log && bytes_read) {
+    static std::mutex read_log_mutex;
+    std::lock_guard<std::mutex> log_lock(read_log_mutex);
+    fprintf(read_log, "%s\t%llu\t%u\n", file.host.path.c_str(),
+            static_cast<unsigned long long>(at), bytes_read);
+    fflush(read_log);
+  }
   return kStatusSuccess;
 }
 
