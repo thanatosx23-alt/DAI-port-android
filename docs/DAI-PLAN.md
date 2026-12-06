@@ -2,13 +2,15 @@
 
 Where this fork stands and what each phase would take.
 
-## Step 0 - assessment (all but the function count)
+## Step 0 - assessment (done)
 
 **First results:** [`docs/data/dai-step0-findings.md`](data/dai-step0-findings.md). Both
 discs read; the loader reads every executable. The game is a launcher plus three modules
 (DA3.Main 31 MiB, DA3.Splash 17 MiB, Engine.BuildInfo), about 49 MiB of image in all;
 162 imports missing from the inherited runtime, module loading (`XexLoadImage`) among
 them. Phase 1 therefore maps four images, and Phase 2 starts with module loading.
+**127,945 functions** in the executables' own tables (DA3.Main 121,460), plus 19,435 call
+targets outside them for analysis to place: about 2.5 times Origins' 52,857.
 Disc 1 is an install disc (four content packages, 6.8 GiB) and disc 2 the play disc
 (superbundles), both filling the same `Data/Xenon/` tree; the game mounts the packages
 itself through the kernel (`StfsCreateDevice`, missing), so the runtime must provide the

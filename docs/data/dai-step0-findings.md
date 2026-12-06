@@ -96,7 +96,7 @@ What this means for the plan:
 
 Answered: identity, format (all readable), XDK (2.0.21256), the import gap (162), the
 data layout (Frostbite, split across install packages and play disc) and the image size
-(four images, about 49 MiB). Still open: the function count, which sizes Phase 1. The surprises against
+(four images, about 49 MiB), and the function count (below). Step 0 is done. The surprises against
 the plan as first written: four modules where one was expected, the install disc, and
 the game mounting packages through the kernel itself.
 
@@ -142,3 +142,41 @@ By subsystem:
 The 43 network imports, and much of XAM's UI, can answer "not available" as the Origins
 port's do. The work is in the kernel rows, module loading, and `__C_specific_handler`
 (structured exception handling, which recompiled code must support).
+
+## Functions (DAI Assess 0.4.0)
+
+Counted as XenonRecomp first finds them: the `.pdata` exception table (a start and a
+length per function), then the targets of `bl` calls in code that no `.pdata` function
+covers, which XenonRecomp adds by its own analysis.
+
+| | functions in `.pdata` | with exception handlers | code they span | call targets outside them | largest |
+|---|---:|---:|---|---:|---:|
+| `default.xex` | 233 | 22 | 49.8 of 56.6 KiB (87.9%) | 114 | 2.8 KiB |
+| `DA3.Main.xex` | 121,460 | 79 | 21.7 of 24.0 MiB (90.5%) | 17,872 | 40.5 KiB |
+| `DA3.Splash.xex` | 6,193 | 58 | 3.6 of 3.7 MiB (95.0%) | 1,410 | 47.0 KiB |
+| `Engine.BuildInfo.xex` | 59 | 10 | 14.8 of 17.9 KiB (82.7%) | 39 | 2.1 KiB |
+| **whole game** | **127,945** | **169** | **25.3 of 27.8 MiB (91.1%)** | **19,435** | 47.0 KiB |
+
+DA3.Main is almost all of it. DA3.Splash's 17 MiB image is mostly data: 3.7 MiB of it
+is code.
+
+Against Origins (upstream's STATUS: 52,857 functions translated, 540 MB of generated
+C++, a 160 MB library, about 4.5 minutes to compile the 208 units on the host, 251
+kernel imports):
+
+- **About 2.4 to 2.8 times the functions**: 127,945 from the table alone, up to about
+  147,000 if every outside call target turns out to be a function of its own (some will
+  be inside functions the table lists badly, or tail calls). The comparison is
+  approximate: Origins' figure is the final translated count, these are the starting
+  list.
+- **Scaled the same way**, roughly 1.3 to 1.5 GB of generated C++, a library of about
+  400 MB, and 11 to 13 minutes of host compile; on-device builds (upstream's Phase 12)
+  scale with them. Estimates by proportion, to be replaced by measurement in Phase 1.
+- **19,435 call targets outside the table** are the hand-work indicator: each is a
+  place where XenonRecomp's analysis, not the executable, decides where a function
+  starts and ends. Upstream's `find_missed_switches.py` and recompile errors are how
+  such places get fixed.
+- **169 functions have exception handlers** (structured exception handling): few, but
+  each needs `__C_specific_handler`, which is missing, to behave as on the console.
+- 335 kernel imports against Origins' 251.
+
