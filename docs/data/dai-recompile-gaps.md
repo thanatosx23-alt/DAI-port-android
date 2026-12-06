@@ -102,3 +102,15 @@ All four modules: 0 unrecognized, 0 RC-bit and 0 `vpkd3d128` warnings. The 55 fl
 sites were all pack 3, shift 0 (DA3.Main's other 120 type-5 sites: pack 2, shift 2 x109
 and pack 2, shift 0 x11). Left in the logs: the undecodable data runs above, and the six
 absent helpers of Default and Engine.BuildInfo.
+
+## arm64 compile (2026-12-06)
+
+`recomp_setup.py compile --target arm64-win` (clang-cl 23.1.7 for aarch64-pc-windows-msvc,
+-O2, compile only): every file of all four modules compiled, no error and no warning.
+
+| Module | Files | Objects | Wall time (12 jobs) |
+|---|---|---|---|
+| DA3.Main | 763 | 174.7 MB | ~5 min |
+| DA3.Splash | 36 | 16.3 MB | < 1 min |
+| Default | 3 | 0.4 MB | 3 s with BuildInfo |
+| Engine.BuildInfo | 2 | 0.1 MB | |

@@ -326,7 +326,9 @@ one `rlwimi.`), checked the same way, also built for arm64 and run under qemu
 generated file (no linking) with clang-cl for aarch64-pc-windows-msvc against the xwin
 winsysroot: the phone's instruction set and simde's NEON path, without the NDK.
 `--target android` does the same with the NDK's clang once it is installed. An
-interrupted run resumes. Still to do after that: `longjmp`/`setjmp`.
+interrupted run resumes. First run (2026-12-06): all 804 files of the four modules
+compiled for arm64 at -O2 with no error, in about 6 minutes. Still to do: the same with
+the NDK (`--target android`), and `longjmp`/`setjmp`.
 
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 
