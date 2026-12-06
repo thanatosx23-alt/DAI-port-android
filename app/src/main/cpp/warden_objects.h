@@ -22,7 +22,7 @@ namespace warden {
 
 class KernelObject {
  public:
-  enum class Type { kFile, kEvent, kSemaphore, kThread, kMutant, kEnumerator };
+  enum class Type { kFile, kEvent, kSemaphore, kThread, kMutant, kEnumerator, kTimer };
 
   explicit KernelObject(Type type) : type_(type) {}
   virtual ~KernelObject() = default;
@@ -75,6 +75,28 @@ class GuestSemaphore : public KernelObject {
 
   int32_t count;
   const int32_t limit;
+};
+
+// A kernel timer (NtCreateTimer): signalled when it fires, which the timer service
+// (warden_imports_timer.cc, schedule in warden_timer.h) does from its own thread. A
+// notification timer stays signalled until set again; a synchronization timer clears
+// when a wait takes it, like an auto-reset event. `id` names it in the service's queue.
+class GuestTimer : public KernelObject {
+ public:
+  GuestTimer(bool manual_reset, uint32_t id)
+      : KernelObject(Type::kTimer), manual_reset(manual_reset), id(id) {}
+  bool IsSignalled() const override { return signalled; }
+  void Consume() override {
+    if (!manual_reset) {
+      signalled = false;
+    }
+  }
+  // TimerNotificationObject 8, TimerSynchronizationObject 9.
+  uint8_t GuestTypeCode() const override { return manual_reset ? 8 : 9; }
+
+  const bool manual_reset;
+  const uint32_t id;
+  bool signalled = false;  // under the wait mutex
 };
 
 // A guest thread: the host thread running it is in warden_threads.cc. Signalled once

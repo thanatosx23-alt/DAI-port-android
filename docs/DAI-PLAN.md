@@ -188,6 +188,24 @@ while no translated code exists:
     object, so the title reads back what it set. Host scheduling is unchanged.
   - **`KeBugCheck` / `KeBugCheckEx`:** logged with the guest call chain, then the
     thread stops, as an uncaught raise does.
+- **Kernel timers (done).** `NtCreateTimer`, `NtSetTimerEx` and `NtCancelTimer` were
+  missing.
+  - **The timer object:** `GuestTimer`, a dispatcher object, so the title waits on it
+    with the waits the runtime already has. A notification timer stays signalled; a
+    synchronization timer clears when a wait takes it.
+  - **The schedule** (`warden_timer.cc`):
+    - a negative due time is relative, a positive one is absolute system time, and a
+      time already past means now;
+    - deadlines are on the steady clock, so a wall-clock change doesn't move them;
+    - a periodic timer fires again one period after each deadline, and periods missed
+      while the process slept are skipped rather than fired in a burst.
+  - **Tests:** `test_kernel_timers` (`tools/timer_host.cc`) uses a simulated clock.
+    Every mutation tried is caught, apart from two equivalent ones; the line they
+    touched was simplified.
+  - **The binding** (`warden_imports_timer.cc`) runs one host thread that sleeps until
+    the earliest deadline and signals what is due. It is syntax-checked only.
+  - **Not delivered:** completion routines (APCs), because the runtime has none. They
+    are logged, and the timer is still signalled.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

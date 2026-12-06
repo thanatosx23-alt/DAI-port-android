@@ -691,6 +691,20 @@ def build_crypt_host():
     return exe
 
 
+def build_timer_host():
+    """tools/timer_host.cc with the app's kernel timer schedule (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "timer_host"
+    sources = [xexlib.ROOT / "tools" / "timer_host.cc", cpp / "warden_timer.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_timer.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1251,6 +1265,54 @@ class DaiTools(unittest.TestCase):
             written = min(out, 20)
             expected = digest[:written] + b"\xee" * (out + 4 - written)
             self.assertEqual(line, "sha " + expected.hex(), (len(a), len(b), len(c), out))
+
+    def test_kernel_timers(self):
+        """Kernel timers (warden_timer.cc) on a simulated clock: due times relative,
+        absolute and past; overflow clamped; periodic re-arming that skips missed periods;
+        the queue's order, re-arming and cancelling."""
+        big = 2**63 - 1
+        cases = [
+            ("first -50000 1000 200", "first 50200"),          # relative
+            ("first 0 1000 200", "first 200"),                 # now
+            ("first 900 1000 200", "first 200"),               # absolute, past
+            ("first 1000 1000 200", "first 200"),              # absolute, exactly now
+            ("first 1500 1000 200", "first 700"),              # absolute, ahead
+            ("first %d 0 5" % -(2**63), "first %d" % big),     # INT64_MIN: never
+            ("first %d 0 10" % -big, "first %d" % big),        # clamped
+            ("first %d 0 10" % big, "first %d" % big),
+            ("first -1 0 %d" % (big - 1), "first %d" % big),
+            ("next 1000 1 1000", "next 11000"),
+            ("next 1000 1 10999", "next 11000"),
+            ("next 1000 1 11000", "next 21000"),               # a deadline now is not ahead
+            ("next 1000 1 35000", "next 41000"),               # missed periods skipped
+            ("next 1000 0 1000", "next %d" % big),
+            ("arm 1 100 0", None), ("arm 2 50 1", None), ("arm 3 100 0", None),
+            ("wake", "wake 50"),
+            ("fire 49", "fire -"),
+            ("fire 50", "fire 2"),
+            ("armed 2", "armed 1"),                            # periodic: re-armed
+            ("wake", "wake 100"),
+            ("fire 100", "fire 1,3"),                          # deadline order, then id
+            ("armed 1", "armed 0"),
+            ("wake", "wake 10050"),
+            ("arm 2 500 0", None),                             # arming again replaces
+            ("wake", "wake 500"),
+            ("fire 10050", "fire 2"),
+            ("armed 2", "armed 0"),
+            ("wake", "wake none"),
+            ("cancel 2", "cancel 0"),
+            ("arm 4 10 1", None),
+            ("fire 50000", "fire 4"),                          # once, however late
+            ("wake", "wake 50010"),
+            ("cancel 4", "cancel 1"),
+            ("wake", "wake none"),
+            ("arm 7 100 0", None), ("arm 5 100 0", None), ("arm 6 90 0", None),
+            ("fire 100", "fire 6,5,7"),
+        ]
+        r = subprocess.run([str(build_timer_host())], input="\n".join(c for c, _ in cases) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [e for _, e in cases if e is not None])
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under
