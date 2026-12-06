@@ -206,6 +206,22 @@ while no translated code exists:
     the earliest deadline and signals what is due. It is syntax-checked only.
   - **Not delivered:** completion routines (APCs), because the runtime has none. They
     are logged, and the timer is still signalled.
+- **XAM information, disc swap and object calls (done).** These are in
+  `warden_imports_xam_info.cc`, which is syntax-checked only:
+  - **`XamGetLanguage`:** the app's language option. `warden_locale.cc` now accepts
+    every language the console has a code for, not only Origins' three, and
+    `ExGetXConfigSetting` shares it (`test_language_codes`).
+  - **`XamGetLocaleEx`:** the United States locale, matching the runtime's XConfig
+    country.
+  - **`XamGetExecutionId`:** the executable's 24-byte execution header, read from
+    `default.xex` while the modules are registered and copied once into a pool block.
+  - **`XamSwapDisc`:** completes at once, signalling the title's event. Both of
+    Inquisition's discs are always present: the install disc is installed and the play
+    disc is the game's folder. `XamSwapCancel` has nothing pending to cancel.
+  - **`ObReferenceObject` / `ObIsTitleObject`:** nothing to count, and every object is
+    the title's.
+  - **`NtDuplicateObject`:** gives a second handle to the same object, and closes the
+    source when asked. Pseudo-handles are refused and logged.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

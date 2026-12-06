@@ -80,6 +80,7 @@ TitleInfo ParseXex(const uint8_t* data, size_t size) {
     info.title_id = ReadBigU32(execution + 12);
     info.disc_number = execution[18];
     info.disc_count = execution[19];
+    std::memcpy(info.execution.data(), execution, kExecutionIdSize);
     info.valid = true;
     return info;
   }

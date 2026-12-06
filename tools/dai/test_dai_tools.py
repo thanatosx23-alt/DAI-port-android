@@ -705,6 +705,20 @@ def build_timer_host():
     return exe
 
 
+def build_locale_host():
+    """tools/locale_host.cc with the app's language codes (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "locale_host"
+    sources = [xexlib.ROOT / "tools" / "locale_host.cc", cpp / "warden_locale.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_locale.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1313,6 +1327,17 @@ class DaiTools(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), [e for _, e in cases if e is not None])
+
+    def test_language_codes(self):
+        """The language option's words (warden_locale.cc) as the console's codes; any
+        case; anything unknown, and nothing, is English."""
+        expected = {"en": 1, "ja": 2, "de": 3, "fr": 4, "es": 5, "it": 6, "ko": 7, "zh": 8,
+                    "zh-tw": 8, "pt": 9, "pt-br": 9, "zh-cn": 10, "pl": 11, "ru": 12,
+                    "FR": 4, "Pt-BR": 9, "xx": 1, "-": 1, "english": 1, "e": 1, "frr": 1}
+        r = subprocess.run([str(build_locale_host())], input="\n".join(expected) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["%s %d" % kv for kv in expected.items()])
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

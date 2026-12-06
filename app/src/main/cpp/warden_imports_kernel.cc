@@ -36,6 +36,7 @@
 #include "xenia/memory.h"
 #include "warden_threads.h"
 #include "warden_title_modules.h"
+#include "warden_locale.h"
 #include "warden_trace.h"
 #include "xenia/base/logging.h"
 
@@ -976,29 +977,35 @@ PPC_FUNC(__imp__ExGetXConfigSetting) {
       // The 4:3 test: the console's video flags without widescreen.
       PPC_STORE_U32(buffer, 0);
     } else if (category == 3 && setting == 0x09) {
-      // PLAN 10.16: the Language option (files/language) - the disc carries English,
-      // Spanish and Italian text (its voices are English): the console's 1, 5 and 6.
-      static const uint32_t language = [] {
-        char word[16] = {};
-        const char* dir = std::getenv("WARDEN_FILES_DIR");
-        if (FILE* file =
-                dir ? std::fopen((std::string(dir) + "/language").c_str(), "r") : nullptr) {
-          if (std::fscanf(file, "%15s", word) != 1) {
-            word[0] = 0;
-          }
-          std::fclose(file);
-        }
-        const uint32_t code = !std::strcmp(word, "es") ? 5u : !std::strcmp(word, "it") ? 6u : 1u;
-        XELOGI("language: the console's language {} ({})", code, word[0] ? word : "en");
-        return code;
-      }();
-      PPC_STORE_U32(buffer, language);
+      // PLAN 10.16: the Language option (files/language), warden_locale.h.
+      PPC_STORE_U32(buffer, warden::ConsoleLanguage());
     } else {
       PPC_STORE_U32(buffer, found->value);
     }
   }
   ctx.r3.u64 = 0;  // STATUS_SUCCESS
 }
+
+namespace warden {
+
+uint32_t ConsoleLanguage() {
+  static const uint32_t language = [] {
+    char word[16] = {};
+    const char* dir = std::getenv("WARDEN_FILES_DIR");
+    if (FILE* file = dir ? std::fopen((std::string(dir) + "/language").c_str(), "r") : nullptr) {
+      if (std::fscanf(file, "%15s", word) != 1) {
+        word[0] = 0;
+      }
+      std::fclose(file);
+    }
+    const uint32_t code = locale::LanguageCode(word);
+    XELOGI("language: the console's language {} ({})", code, word[0] ? word : "en");
+    return code;
+  }();
+  return language;
+}
+
+}  // namespace warden
 
 // PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address)
 //

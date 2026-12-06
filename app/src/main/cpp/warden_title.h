@@ -19,6 +19,7 @@
 #ifndef WARDEN_TITLE_H_
 #define WARDEN_TITLE_H_
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -45,6 +46,8 @@ struct TitleInfo {
   uint32_t version = 0;
   uint8_t disc_number = 0;
   uint8_t disc_count = 0;
+  // The execution header as the file has it (big-endian): what XamGetExecutionId hands out.
+  std::array<uint8_t, 24> execution{};
 
   bool is_dragon_age() const { return title_id == kDragonAgeTitleId; }
   bool is_origins() const { return is_dragon_age() && media_id == kOriginsMediaId; }

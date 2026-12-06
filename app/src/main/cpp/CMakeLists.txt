@@ -535,6 +535,7 @@ add_library(warden SHARED
     warden_imports_pool.cc
     warden_imports_misc.cc
     warden_imports_timer.cc
+    warden_imports_xam_info.cc
     warden_imports_modules.cc
     warden_modules.cc
     warden_seh.cc
@@ -544,6 +545,7 @@ add_library(warden SHARED
     warden_content_path.cc
     warden_crypt.cc
     warden_timer.cc
+    warden_locale.cc
     warden_objects.cc
     warden_fs.cc
     warden_glyphs.cc

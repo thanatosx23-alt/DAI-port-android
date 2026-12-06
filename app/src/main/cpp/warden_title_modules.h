@@ -8,6 +8,7 @@
 #include <string>
 
 #include "warden_modules.h"
+#include "warden_title.h"
 
 namespace xe {
 class Memory;
@@ -38,6 +39,9 @@ std::string DescribeRaise(uint32_t pc, uint32_t sp);
 
 // The registry, for logs and the imports. Null before Register.
 modules::Registry* Get();
+
+// The executable's identity, read from default.xex by Register (invalid before).
+const TitleInfo& Executable();
 
 }  // namespace warden::title_modules
 

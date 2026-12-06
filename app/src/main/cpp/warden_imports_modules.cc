@@ -157,6 +157,10 @@ std::string DescribeRaise(uint32_t pc, uint32_t sp) {
   return seh::Describe(search);
 }
 
+namespace {
+TitleInfo g_executable;
+}  // namespace
+
 bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string* detail) {
   g_memory = &memory;
   g_game_dir = game_data_dir;
@@ -190,6 +194,7 @@ bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string*
            layout.exports.by_ordinal.size(), layout.exports.by_name.size(),
            layout.dll ? ", a DLL" : "");
     if (layout.executable) {
+      g_executable = ParseXex(xex.data(), xex.size());
       // The game's code reads the executable's table where XenonRecomp put it.
       const uint64_t expected = warden::game::ImageBase() + warden::game::ImageSize();
       const uint64_t aligned = (uint64_t(layout.base) + layout.size + 0xFFFF) & ~uint64_t(0xFFFF);
@@ -223,6 +228,8 @@ bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string*
   }
   return true;
 }
+
+const TitleInfo& Executable() { return g_executable; }
 
 bool FillTable(const std::string& file, const PPCFuncMapping* mappings, size_t count,
                size_t* written) {
