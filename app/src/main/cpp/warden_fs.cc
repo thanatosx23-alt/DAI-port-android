@@ -1036,6 +1036,10 @@ PPC_FUNC(__imp__NtReadFile) {
   uint32_t bytes_read = 0;
   if (!file) {
     status = kStatusInvalidHandle;
+  } else if (!length) {
+    // Nothing asked for, nothing read: Frostbite reads the rest of a cas.cat after its
+    // 16-byte header with a null buffer, and a catalog with no entries has no rest.
+    status = kStatusSuccess;
   } else if (!buffer) {
     status = kStatusInvalidParameter;
   } else {

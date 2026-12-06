@@ -85,6 +85,12 @@ int TitleUpdateOfGameCode() {
 }
 
 bool ReadWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+  // Regular files only: glibc opens a directory (the game folder's Data/) for reading,
+  // and its "size" is LONG_MAX, which the buffer below cannot hold.
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    return false;
+  }
   std::FILE* file = std::fopen(path.c_str(), "rb");
   if (!file) {
     return false;
