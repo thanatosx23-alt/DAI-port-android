@@ -597,6 +597,20 @@ def build_dlc_host():
     return exe
 
 
+def build_seh_host():
+    """tools/seh_host.cc with the app's exception dispatcher search (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "seh_host"
+    sources = [xexlib.ROOT / "tools" / "seh_host.cc", cpp / "warden_seh.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_seh.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -762,6 +776,62 @@ class DaiTools(unittest.TestCase):
                        (BASE + 0x2110, BASE + 0x2118, BASE + 0x2400, BASE + 0x2138)]})
         self.assertEqual(examples[2]["try_blocks"], 3)
         self.assertEqual(len(examples), 7)
+
+    def test_exception_search(self):
+        """The dispatcher's search (warden_seh.cc) over a synthetic guest stack: back chain
+        at 0(r1), return addresses at back chain - 8; __C_specific_handler's scopes tested
+        in table order; __finally scopes passed recorded; where the walk ends."""
+        by_name = {(lib, n): o for (lib, o), (n, _k) in xexlib.export_tables().items()}
+        ordinals = [by_name[(lib, n)] for lib, n, _k in HANDLER_IMPORTS]
+        _blob, image = build_xex(False, 0, ordinals, imports=HANDLER_IMPORTS,
+                                 functions=HANDLER_FUNCTIONS, patches=handler_patches())
+        path = self.write("seh.bin", image)
+        b = BASE
+        s0, s1, s2 = 0x70001000, 0x70001100, 0x70001200
+        script = "\n".join([
+            "table",
+            # a raise in the plain function at 0x2400, called from F2 (inside its
+            # __finally scope), called from F1 (inside both its __except scopes)
+            "word %X %X" % (s0, s1), "word %X %X" % (s1 - 8, b + 0x220C),
+            "word %X %X" % (s1, s2), "word %X %X" % (s2 - 8, b + 0x2118),
+            "word %X 0" % s2,
+            "find %X %X" % (b + 0x2410, s0),
+            # directly in F8's scope: caught in frame 0
+            "find %X %X" % (b + 0x2804, s2),
+            # in F1 but past its scopes, the stack ending there
+            "find %X %X" % (b + 0x2124, s2),
+            # a back chain that goes down the stack
+            "word %X %X" % (0x70002000, 0x70001F00),
+            "find %X %X" % (b + 0x2410, 0x70002000),
+            # a frame's end is outside it: F8 ends at 0x2840
+            "find %X %X" % (b + 0x2840, s2),
+            # and a scope's end is outside the scope: F8's ends at 0x2808
+            "find %X %X" % (b + 0x2808, s2),
+        ]) + "\n"
+        r = subprocess.run([str(build_seh_host()), str(path), "%X" % b, "%X" % C_THUNK],
+                           input=script, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = r.stdout
+        # F1, F2, F6 is skipped (no scope table), F3 C++, F4 and F5 other, F8
+        self.assertIn("function %08X-%08X kind 0 scopes 2" % (b + 0x2100, b + 0x2200), out)
+        self.assertIn("function %08X-%08X kind 1 scopes 0" % (b + 0x2300, b + 0x2340), out)
+        self.assertNotIn("function %08X" % (b + 0x2700), out)
+        self.assertEqual(sum(l.startswith("function ") for l in out.splitlines()), 6, out)
+        self.assertIn("3 frames; caught in frame 2, function %08X at %08X: __except [%08X-%08X) "
+                      "filter 00000001 -> %08X, establisher %08X; __finally %08X in frame 1"
+                      % (b + 0x2100, b + 0x2114, b + 0x2108, b + 0x2120, b + 0x2130, s2,
+                         b + 0x2400), out)
+        self.assertIn("  frame pc %08X sp %08X function 00000000" % (b + 0x2410, s0), out)
+        self.assertIn("  frame pc %08X sp %08X function %08X" % (b + 0x2208, s1, b + 0x2200), out)
+        self.assertIn("1 frames; caught in frame 0, function %08X at %08X: __except [%08X-%08X) "
+                      "filter FFFFFFFF -> %08X" % (b + 0x2800, b + 0x2804, b + 0x2800, b + 0x2808,
+                                                    b + 0x2840), out)
+        self.assertIn("1 frames; not caught: the stack's back chain ends", out)
+        self.assertIn("1 frames; not caught: the back chain does not go up the stack (70001F00)", out)
+        self.assertEqual(out.count("not caught: the stack's back chain ends"), 3, out)
+        self.assertIn("  frame pc %08X sp %08X function 00000000\n" % (b + 0x2840, s2), out)
+        self.assertIn("1 frames; not caught: the stack's back chain ends\n"
+                      "  frame pc %08X sp %08X function %08X\n" % (b + 0x2808, s2, b + 0x2800), out)
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

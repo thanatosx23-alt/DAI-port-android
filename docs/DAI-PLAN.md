@@ -100,6 +100,22 @@ while no translated code exists:
     - handling a small, mostly constant-filter set by hand.
   - **Tests:** `test_exception_handlers`, and the same image in the Java core's
     manifest. The two implementations agree, and boundary breakages are caught in both.
+  - **Measured (0.5.0):** 61 `__except`, all with filter functions; 101 `__finally`;
+    no `catch` (`docs/data/dai-step0-findings.md`).
+  - **The search is done (`warden_seh.cc`, host-tested by `test_exception_search`).**
+    For a raise, it walks the guest frames: the back chain at 0(r1), and the return
+    address saved at back chain - 8. In each frame's function it tests
+    `__C_specific_handler`'s scopes in table order. It names the `__except` whose filter
+    dispatch would run, the `__finally` blocks on the way, and C++ frames with
+    destructors. `RtlRaiseException` logs this before stopping the thread, so the first
+    boot shows which of the 61 matter.
+    - **Needs `skip_lr` off:** Inquisition's XenonRecomp configuration (Phase 1) must
+      keep `skip_lr = false`, or the saved return addresses are not written.
+  - **Dispatch itself (after Phase 2 names the scopes):**
+    - each needed filter and `__except` target becomes an entry in the function map;
+    - the target resumes in its establisher frame, through a host-side unwind to the
+      translated function holding that frame;
+    - the `__finally` blocks and C++ destructors on the way run in order.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

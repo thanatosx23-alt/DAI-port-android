@@ -180,3 +180,36 @@ kernel imports):
   each needs `__C_specific_handler`, which is missing, to behave as on the console.
 - 335 kernel imports against Origins' 251.
 
+## Exception handlers (DAI Assess 0.5.0)
+
+Each function `.pdata` flags has its handler and the handler's data in the 8 bytes
+before it. Measured on the same discs:
+
+| | flagged | `__C_specific_handler` | its scopes | `__except` | `__finally` | C++ (FuncInfo) | other |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `default.xex` | 22 | 21 | 24 | 7 | 17 | 0 | 1 |
+| `DA3.Main.xex` | 79 | 64 | 68 | 20 | 48 | 11 | 4 |
+| `DA3.Splash.xex` | 58 | 55 | 61 | 30 | 31 | 0 | 3 |
+| `Engine.BuildInfo.xex` | 10 | 9 | 9 | 4 | 5 | 0 | 1 |
+| **whole game** | **169** | **149** | **162** | **61** | **101** | **11** | **9** |
+
+What this means:
+
+- **No `catch` anywhere.** The 11 C++ functions have FuncInfo with no try blocks, so they
+  only run destructors while unwinding. C++ exceptions are not part of the game's
+  normal flow.
+- **Nothing is caught by a constant.** Every one of the 61 `__except` scopes has a filter
+  function, and every target is inside its own function. A caught exception means
+  calling a filter, then resuming partway into a translated function.
+- **The `__finally` blocks (101)** also run on the normal path, so they only matter while
+  unwinding.
+- **The launcher's entry point** (`82010448`) is one of them: one `__except`, the
+  C runtime startup's unhandled-exception filter. The DLL entry points are probably the
+  same, not confirmed.
+- **The 9 "other" handlers** include 2 whose "data" word is `4E800020`, a `blr`
+  instruction. For those, the 8 bytes before the function are the end of the previous
+  function, not a handler record. What their flag means there is not yet known.
+
+The scope addresses are absolute guest addresses, as on other compact-`.pdata` targets:
+they fall inside the image and inside their functions.
+

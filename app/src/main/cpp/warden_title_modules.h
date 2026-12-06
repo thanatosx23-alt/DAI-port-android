@@ -31,6 +31,11 @@ bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string*
 bool FillTable(const std::string& file, const PPCFuncMapping* mappings, size_t count,
                size_t* written);
 
+// What exception dispatch would do with a raise at `pc` (the call to RtlRaiseException)
+// with stack pointer `sp`, over the modules loaded now (warden_seh.h): one line for the
+// log. Dispatch itself is not done yet.
+std::string DescribeRaise(uint32_t pc, uint32_t sp);
+
 // The registry, for logs and the imports. Null before Register.
 modules::Registry* Get();
 

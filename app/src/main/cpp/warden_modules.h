@@ -75,6 +75,9 @@ struct Layout {
   uint32_t code_size = 0;
   uint32_t table = 0;      // its indirect-call table: after the image, 64 KB aligned
   Exports exports;
+  // Its __C_specific_handler import thunks (xboxkrnl.exe 0x1A5, type 1 records): what the
+  // exception search (warden_seh.h) recognises as that handler.
+  std::vector<uint32_t> c_specific_thunks;
 };
 
 // The lower-case file name of a guest path: "game:\DA3.Main.xex" -> "da3.main.xex".

@@ -35,6 +35,7 @@
 #include "warden_lifecycle.h"
 #include "xenia/memory.h"
 #include "warden_threads.h"
+#include "warden_title_modules.h"
 #include "warden_trace.h"
 #include "xenia/base/logging.h"
 
@@ -785,6 +786,12 @@ PPC_FUNC(__imp__RtlRaiseException) {
   XELOGE("RtlRaiseException: code {:08X} flags {:08X} at {:08X}, {} parameters "
          "[{:08X} {:08X} {:08X}]", code, flags, address, parameters, parameter(0),
          parameter(1), parameter(2));
+  // Where dispatch would take it (warden_seh.h): the __except scope whose filter it would
+  // run, the __finally blocks on the way - or that nothing catches it. From the call to
+  // this import (the saved return address, kept while XenonRecomp's skip_lr is off) and
+  // the caller's stack pointer.
+  XELOGE("  exception search: {}",
+         warden::title_modules::DescribeRaise(ctx.lr ? uint32_t(ctx.lr) - 4 : 0, ctx.r1.u32));
   if (code == 0xE06D7363 && parameters >= 3) {
     // parameter 1 is the thrown object, 2 its ThrowInfo:
     //   ThrowInfo           +12 CatchableTypeArray*

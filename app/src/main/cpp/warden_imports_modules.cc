@@ -16,6 +16,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <mutex>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,6 +28,7 @@
 #include "warden_guest.h"
 #include "warden_guest_heap.h"
 #include "warden_kernel_variables.h"
+#include "warden_seh.h"
 #include "warden_threads.h"
 #include "xenia/base/logging.h"
 #include "xenia/memory.h"
@@ -117,6 +120,42 @@ std::string GuestText(uint8_t* base, uint32_t address, size_t limit = 260) {
 }  // namespace
 
 modules::Registry* Get() { return g_registry.get(); }
+
+std::string DescribeRaise(uint32_t pc, uint32_t sp) {
+  if (!g_registry || !g_memory) {
+    return "no modules registered";
+  }
+  // Read from the images as loaded, once each: their .pdata and scope tables do not change.
+  static std::mutex mutex;
+  static std::map<std::string, std::unique_ptr<seh::Table>> tables;
+  std::lock_guard<std::mutex> lock(mutex);
+  uint8_t* base = g_memory->virtual_membase();
+  std::vector<const seh::Table*> loaded;
+  for (const modules::Layout& l : g_registry->layouts()) {
+    uint32_t handle = 0;
+    if (g_registry->GetHandle(l.file, &handle) != modules::kStatusSuccess) {
+      continue;
+    }
+    std::unique_ptr<seh::Table>& table = tables[l.file];
+    if (!table) {
+      table = std::make_unique<seh::Table>();
+      std::string error;
+      if (!table->Read(base + l.base, l.size, l.base, l.c_specific_thunks, &error)) {
+        XELOGW("exceptions: {}: {}", l.file, error);
+      }
+    }
+    loaded.push_back(table.get());
+  }
+  const seh::Search search = seh::Find(
+      loaded,
+      [base](uint32_t address, uint32_t* value) {
+        const uint8_t* p = base + address;
+        *value = (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+        return true;
+      },
+      pc, sp);
+  return seh::Describe(search);
+}
 
 bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string* detail) {
   g_memory = &memory;

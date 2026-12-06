@@ -532,6 +532,7 @@ add_library(warden SHARED
     warden_imports_devices.cc
     warden_imports_modules.cc
     warden_modules.cc
+    warden_seh.cc
     warden_objects.cc
     warden_fs.cc
     warden_glyphs.cc

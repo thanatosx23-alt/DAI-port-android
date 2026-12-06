@@ -175,6 +175,11 @@ bool ReadLayout(const std::string& file_name, const uint8_t* xex, size_t xex_siz
     return false;
   }
   out.exports = ReadExports(image, info);
+  for (const XexImport& i : info.imports) {
+    if (!i.variable && i.ordinal == 0x01A5 && FileNameOf(i.library) == "xboxkrnl.exe") {
+      out.c_specific_thunks.push_back(i.slot);
+    }
+  }
   return true;
 }
 
