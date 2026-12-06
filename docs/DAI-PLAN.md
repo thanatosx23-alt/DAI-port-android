@@ -39,6 +39,28 @@ and shares the answer as Markdown. Record in
    or DAI Assess 0.4.0's Executable page, count XenonRecomp's starting list. Origins'
    image is about 19 MB; a much larger one means proportionally longer device builds.
 
+## Runtime work ahead of Phase 1 (started 2026-12)
+
+What the runtime needs whatever Phase 1 finds, built and tested on synthetic inputs
+while no translated code exists:
+
+- **Module loading (done, host-tested).** `warden_modules.cc` registers default.xex and
+  the DLLs at the top of the game's folder at boot. It gives each its own indirect-call
+  table and a 16 MB window in `warden_module_windows`. It implements `XexLoadImage`,
+  `XexUnloadImage`, `XexGetModuleHandle` and `XexGetProcedureAddress` as Xenia does:
+  loader entries as handles, load counts, and DllMain on attach and detach. It also sets
+  `XexExecutableModuleHandle`. The registry is tested by `test_module_registry`
+  (`tools/modules_host.cc`). The runtime binding (`warden_imports_modules.cc`) is
+  syntax-checked only: the runtime cannot be built without the Origins bootstrap.
+  - **The game code and the runtime share one lookup.** The game code's `hooks.h` now
+    carries `warden_module_table.h` (game code recipe ABI a8f3dd259303e221).
+  - **Each DLL's translated code** fills its own table with
+    `title_modules::FillTable` once Phase 1 makes it.
+  - **A DLL's DllMain** that is not translated yet is logged and not called.
+- **Package mounting (next).** `StfsCreateDevice` / `StfsControlDevice` and the I/O and
+  symbolic-link calls the install path uses, over the inherited `warden_stfs.cc`.
+- **Structured exception handling** (`__C_specific_handler`, 169 functions).
+
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 
 XenonRecomp needs a TOML configuration: the function boundaries, the jump tables, and

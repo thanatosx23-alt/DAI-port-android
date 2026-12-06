@@ -67,10 +67,17 @@ struct Override {
 // Title Update 6's code (its image 64 KB smaller) every thread's entry and callback read
 // an empty slot (12.3, run 597). Force-included into every runtime file
 // (app/src/main/cpp/CMakeLists.txt), so none can use the other.
+//
+// A title of several modules (Inquisition) has a table per module: the lookup goes through
+// the window directory (warden_module_table.h), which warden_title_modules.cc fills at boot
+// and checks puts the executable's table where XenonRecomp's formula (image base +
+// image size) put it, so a one-module title reads the same slots as before. The game's code must use the same lookup: its
+// hooks.h, force-included after ppc_context.h, does `#undef PPC_LOOKUP_FUNC` and
+// `#define PPC_LOOKUP_FUNC(x, y) WARDEN_LOOKUP_FUNC(x, y)` after including
+// warden_module_table.h.
+#include "warden_module_table.h"
 #undef PPC_LOOKUP_FUNC
-#define PPC_LOOKUP_FUNC(x, y)                                                          \
-  *(PPCFunc**)((x) + ::warden::game::ImageBase() + ::warden::game::ImageSize() +       \
-               (uint64_t(uint32_t(y) - ::warden::game::CodeBase()) * 2))
+#define PPC_LOOKUP_FUNC(x, y) WARDEN_LOOKUP_FUNC(x, y)
 
 // A game function the runtime calls: a pointer named as the function, filled at Load.
 #define WARDEN_GAME_FUNC(name)    \

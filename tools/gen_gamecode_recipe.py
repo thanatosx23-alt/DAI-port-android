@@ -60,6 +60,19 @@ extern "C" void warden_guest_trace(const char* function);
 #define PPC_FUNC_PROLOGUE() warden_guest_trace(__func__); __builtin_assume(((size_t)base & 0x1F) == 0)
 """
 
+# The indirect-call lookup across a title's modules: the runtime's own header, copied in
+# whole (the device compiles the game's code with hooks.h alone), so the game's code and
+# the runtime read one table the same way, and a change to it changes the ABI.
+MODULE_TABLE = CPP / "warden_module_table.h"
+
+
+def hooks_text():
+    return (HOOKS + "// The indirect-call lookup, as the runtime's warden_module_table.h (copied whole):\n"
+            + MODULE_TABLE.read_text(encoding="utf-8")
+            + "#undef PPC_LOOKUP_FUNC\n"
+              "#define PPC_LOOKUP_FUNC(x, y) WARDEN_LOOKUP_FUNC(x, y)\n")
+
+
 # The flags warden_guest was compiled with since Phase 2 (C++17, -O2, no debug info,
 # warnings off), with the NDK's own for Android - what compile_commands.json shows for a
 # guest unit, the later of each pair winning. {sysroot}, {resource_dir} and {include}
@@ -146,7 +159,7 @@ def overrides():
 
 def abi_of(names):
     digest = hashlib.sha256()
-    for part in [HOOKS, "\n".join(names), "\n".join(COMPILE), "\n".join(LINK), "v1"]:
+    for part in [hooks_text(), "\n".join(names), "\n".join(COMPILE), "\n".join(LINK), "v1"]:
         digest.update(part.encode("utf-8"))
         digest.update(b"\0")
     return digest.hexdigest()[:16]
@@ -212,7 +225,7 @@ def outputs():
     names = overrides()
     abi = abi_of(names)
     return {
-        ASSETS / "hooks.h": HOOKS,
+        ASSETS / "hooks.h": hooks_text(),
         ASSETS / "shim.cpp": shim(names, abi),
         ASSETS / "recipe.json": recipe(names, abi),
         ABI_HEADER: abi_header(abi),

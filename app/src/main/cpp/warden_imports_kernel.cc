@@ -382,48 +382,8 @@ PPC_FUNC(__imp__XexCheckExecutablePrivilege) {
   ctx.r3.u64 = 0;
 }
 
-// NTSTATUS XexGetModuleHandle(const char* name, HANDLE* handle)
-//
-// The title asks for its own module at the title screen (and then for a procedure in
-// it, below). As DAORecomp: `default.xex`, or no name, is this executable and gets a
-// handle; any other module does not exist. The handle is a stable non-zero token, not
-// a loader entry - nothing has dereferenced it yet; if something does, the log of the
-// fault names it.
-constexpr uint32_t kThisModuleHandle = 0x0DEF0001;
-
-PPC_FUNC(__imp__XexGetModuleHandle) {
-  const uint32_t name = ctx.r3.u32;
-  const uint32_t out = ctx.r4.u32;
-  const char* text = name ? reinterpret_cast<const char*>(base + name) : "";
-  if (!out) {
-    ctx.r3.u64 = 0xC000000D;  // STATUS_INVALID_PARAMETER
-    return;
-  }
-  const bool ours = !name || !strcasecmp(text, "default.xex");
-  PPC_STORE_U32(out, ours ? kThisModuleHandle : 0);
-  XELOGI("[{}] XexGetModuleHandle(\"{}\") -> {}", warden::CurrentGuestThreadName(), text,
-         ours ? "this executable" : "no such module");
-  ctx.r3.u64 = ours ? 0 : 0xC000000F;  // STATUS_NO_SUCH_FILE
-}
-
-// NTSTATUS XexGetProcedureAddress(HANDLE module, DWORD ordinal_or_name, PVOID* address)
-//
-// Unsupported, as DAORecomp: the address comes back 0 with STATUS_NOT_IMPLEMENTED,
-// and the request is logged - an ordinal, or a name when the second argument points
-// into the module image - so that a procedure the title needs can be given.
-PPC_FUNC(__imp__XexGetProcedureAddress) {
-  const uint32_t module = ctx.r3.u32;
-  const uint32_t what = ctx.r4.u32;
-  const uint32_t out = ctx.r5.u32;
-  if (out) {
-    PPC_STORE_U32(out, 0);
-  }
-  const bool is_name = what >= 0x82000000u && what < 0x83400000u;
-  XELOGW("[{}] XexGetProcedureAddress(module {:08X}, {} {}) -> not implemented",
-         warden::CurrentGuestThreadName(), module, is_name ? "name" : "ordinal",
-         is_name ? std::string(reinterpret_cast<const char*>(base + what)) : std::to_string(what));
-  ctx.r3.u64 = 0xC0000002;  // STATUS_NOT_IMPLEMENTED
-}
+// XexGetModuleHandle, XexGetProcedureAddress, XexLoadImage and XexUnloadImage are
+// in warden_imports_modules.cc, over the title's module registry.
 
 // ---------------------------------------------------------------- interlocked
 // singly-linked lists

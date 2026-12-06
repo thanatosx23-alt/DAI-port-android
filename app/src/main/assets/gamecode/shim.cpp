@@ -8,7 +8,7 @@
 #include <cstdint>
 
 // The runtime this game code was made for; the runtime loads only its own.
-extern "C" __attribute__((visibility("default"))) const char warden_gamecode_abi[] = "74aa2ee2adfcb1e2";
+extern "C" __attribute__((visibility("default"))) const char warden_gamecode_abi[] = "a8f3dd259303e221";
 
 // The image's layout as it was translated - the title update decides its size, and
 // the indirect-call table sits right after it.

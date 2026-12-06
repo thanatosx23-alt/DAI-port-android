@@ -20,6 +20,7 @@
 #include "warden_camera_fov.h"
 #include "warden_debug_mode.h"
 #include "warden_motion_blur.h"
+#include "warden_title_modules.h"
 
 namespace warden {
 // PLAN 10.14: warden_game.cc - a cheat at the next frame of play.
@@ -686,7 +687,15 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
   // Only if the image is the right generation. Building the indirect-call table from
   // a mismatched image would fill it with pointers to functions whose addresses mean
   // something else entirely.
-  if (boot_image_.loaded && boot_image_.matches_build) {
+  // The title's modules (Inquisition's launcher loads its DLLs): their layouts and the
+  // indirect-call windows, before any guest code runs.
+  std::string modules_detail;
+  const bool modules_ok = boot_image_.loaded &&
+                          title_modules::Register(game_data_dir, *memory_, &modules_detail);
+  if (boot_image_.loaded && !modules_ok) {
+    XELOGE("boot: modules: {}", modules_detail);
+    guest_boot_.detail = "not attempted - " + modules_detail;
+  } else if (boot_image_.loaded && boot_image_.matches_build) {
     guest_boot_ = StartGuest(boot_image_.entry_point, *memory_);
   } else if (boot_image_.loaded) {
     guest_boot_.detail = "not attempted - the image does not match the linked build";
