@@ -345,11 +345,17 @@ PPC_FUNC(__imp__XamEnumerate) {
   }
   const uint32_t total = enumerator->item_size ? uint32_t(enumerator->items.size() / enumerator->item_size) : 0;
   const uint32_t remaining = total > enumerator->next ? total - enumerator->next : 0;
-  const uint32_t fit = enumerator->item_size ? buffer_size / enumerator->item_size : 0;
+  // Xenia's XamEnumerate does not look at the buffer's size: it writes up to the
+  // enumerator's items per call. Inquisition's launcher passes 1 here for a buffer that
+  // holds one item, so a size below one item is taken to mean the per-call count.
+  const uint32_t fit = !enumerator->item_size              ? 0
+                       : buffer_size < enumerator->item_size ? enumerator->items_per_call
+                                                            : buffer_size / enumerator->item_size;
   const uint32_t count = std::min({remaining, enumerator->items_per_call, fit});
   if (!count || !buffer) {
-    XELOGI("[{}] XamEnumerate({:08X} {}) -> no more items",
-           warden::CurrentGuestThreadName(), handle, enumerator->what);
+    XELOGI("[{}] XamEnumerate({:08X} {}, buffer {:08X} of {} bytes, {} of {} listed) -> no "
+           "more items", warden::CurrentGuestThreadName(), handle, enumerator->what, buffer,
+           buffer_size, enumerator->next, total);
     if (overlapped) {
       CompleteOverlapped(base, overlapped, 1627 /* ERROR_FUNCTION_FAILED */, 0,
                          0x80070000 | kErrorNoMoreFiles);

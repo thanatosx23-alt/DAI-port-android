@@ -418,7 +418,12 @@ def symbol_prefix(name):
 def cmd_recompile(a):
     def command(module):
         s = stem(module["name"])
-        (a.work / "ppc" / s).mkdir(parents=True, exist_ok=True)  # XenonRecomp won't
+        out = a.work / "ppc" / s
+        out.mkdir(parents=True, exist_ok=True)  # XenonRecomp won't
+        # A run that splits the code into fewer files leaves the old run's last files
+        # behind, and they define the same functions again: clear them first.
+        for old in out.glob("ppc_recomp.*.cpp"):
+            old.unlink()
         # Each module's symbols carry its own prefix (patch_xenonrecomp.py, PLAN 12.4):
         # the four are linked into one program, and each has a _xstart, a
         # PPCFuncMappings and its own helpers. Imports (__imp__) keep their names.
