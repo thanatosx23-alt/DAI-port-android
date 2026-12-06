@@ -95,3 +95,10 @@ and `rlwimi.` sets CR0. The half conversion is still upstream's.
 
 Default and Engine.BuildInfo have no floating-point or vector instructions at all, so
 the six fpr/vmx save and restore helpers are absent from them, not missed.
+
+## Third recompile (2026-12-06, both parts of the group)
+
+All four modules: 0 unrecognized, 0 RC-bit and 0 `vpkd3d128` warnings. The 55 float16_4
+sites were all pack 3, shift 0 (DA3.Main's other 120 type-5 sites: pack 2, shift 2 x109
+and pack 2, shift 0 x11). Left in the logs: the undecodable data runs above, and the six
+absent helpers of Default and Engine.BuildInfo.
