@@ -474,3 +474,28 @@ PPC_FUNC(__imp__VdGetSystemCommandBuffer) {
     PPC_STORE_U32(ctx.r4.u32, 0xBEEF0001);
   }
 }
+
+// Three video-driver calls Inquisition imports that the inherited runtime lacked
+// (docs/data/dai-step0-findings.md), answered as Xenia does (xboxkrnl_video.cc): no
+// notification routines are registered with this driver, there is no clock to gate, and
+// the display mode is the runtime's (DisplaySize), which no override changes.
+
+// DWORD VdCallGraphicsNotificationRoutines(DWORD source, PVOID arguments)
+PPC_FUNC(__imp__VdCallGraphicsNotificationRoutines) {
+  (void)base;
+  ctx.r3.u64 = 0;
+}
+
+// void VdEnableDisableClockGating(BOOL enable)
+PPC_FUNC(__imp__VdEnableDisableClockGating) {
+  (void)base;
+  ctx.r3.u64 = 0;
+}
+
+// DWORD VdSetDisplayModeOverride(...) - five arguments, none of them used
+PPC_FUNC(__imp__VdSetDisplayModeOverride) {
+  (void)base;
+  XELOGI("VdSetDisplayModeOverride({:08X}, {:08X}, {:08X}, ...) - the display mode stays "
+         "the runtime's", ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
+  ctx.r3.u64 = 0;
+}

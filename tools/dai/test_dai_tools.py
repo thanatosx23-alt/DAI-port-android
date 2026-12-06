@@ -733,6 +733,20 @@ def build_regions_host():
     return exe
 
 
+def build_symlinks_host():
+    """tools/symlinks_host.cc with the app's symbolic-link table (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "symlinks_host"
+    sources = [xexlib.ROOT / "tools" / "symlinks_host.cc", cpp / "warden_symlinks.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_symlinks.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1399,6 +1413,63 @@ class DaiTools(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), [e for _, e in cases if e is not None])
+
+    def test_symbolic_links(self):
+        """The kernel's symbolic links (warden_symlinks.cc): canonical names and targets,
+        the longest link covering a path, links to links, cycles stopped, relinking and
+        removal, names without case."""
+        cases = [
+            (r"canonical \??\cache:", r"canonical cache:"),
+            (r"canonical cache:/a//b\\", r"canonical cache:\a\b"),
+            (r"canonical \Device\Harddisk0\.\Partition1\..\Cache0", r"canonical \Device\Harddisk0\Cache0"),
+            (r"canonical \??", r"canonical \??"),
+            (r"canonical \??\\", "canonical \\"),
+            (r"canonical D:\..", "canonical none"),
+            (r"canonical D:\a\..\..", "canonical none"),
+            (r"canonical \D:\a\..", r"canonical \D:"),
+            (r"canonical //", "canonical \\"),
+            (r"canonical a", "canonical a"),
+            (r"canonical \?x\a", r"canonical \?x\a"), (r"canonical .", "canonical "),
+            (r"resolve cache:\x", r"resolve cache:\x"),
+            (r"resolve D:\..\x", "resolve none"),
+            (r"add \??\CACHE: \Device\Harddisk0\Cache0", "add ok"),
+            (r"resolve cache:\data\x.bin", r"resolve \Device\Harddisk0\Cache0\data\x.bin"),
+            (r"resolve Cache:", r"resolve \Device\Harddisk0\Cache0"),
+            (r"resolve \??\cache:/y", r"resolve \Device\Harddisk0\Cache0\y"),
+            (r"resolve cachex:\y", r"resolve cachex:\y"),
+            (r"resolve cache:\a\..\y", r"resolve \Device\Harddisk0\Cache0\y"),
+            (r"resolve cache:\..\y", "resolve none"),
+            # the longest name wins
+            (r"add cache:\sub D:\other", "add ok"),
+            (r"resolve cache:\sub\f", r"resolve D:\other\f"),
+            (r"resolve cache:\subx", r"resolve \Device\Harddisk0\Cache0\subx"),
+            # a link to a link
+            (r"add tmp: cache:\t", "add ok"),
+            (r"resolve tmp:\f", r"resolve \Device\Harddisk0\Cache0\t\f"),
+            # relinking
+            (r"add TMP: D:\tmp", "add ok"), ("size", "size 3"),
+            (r"resolve tmp:\f", r"resolve D:\tmp\f"),
+            # a cycle stops after kMaxDepth steps
+            (r"add a: b:", "add ok"), (r"add b: a:", "add ok"),
+            (r"resolve a:\f", r"resolve a:\f"),
+            (r"resolve b:", r"resolve b:"),
+            # refused
+            (r"add \??\\ D:", "add fail"), (r"add // D:", "add fail"),
+            (r"add x: \??\\", "add fail"), (r"add x: D:\..", "add fail"),
+            (r"add D:\.. x:", "add fail"), (r"add . D:", "add fail"), (r"add x: .", "add fail"),
+            ("size", "size 5"),
+            # a path that climbs out of a link's name
+            (r"add up: D:", "add ok"), (r"resolve up:\..", "resolve none"),
+            # removal
+            (r"remove \??\Cache:", "remove ok"), (r"remove cache:", "remove fail"),
+            (r"remove D:\..", "remove fail"), (r"remove nothing:", "remove fail"),
+            (r"resolve cache:\sub\f", r"resolve D:\other\f"),
+            (r"resolve cache:\x", r"resolve cache:\x"), ("size", "size 5"),
+        ]
+        r = subprocess.run([str(build_symlinks_host())], input="\n".join(c for c, _ in cases) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [e for _, e in cases])
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

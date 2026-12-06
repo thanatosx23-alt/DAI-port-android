@@ -4,6 +4,7 @@
 #define WARDEN_FS_H_
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace warden {
@@ -38,6 +39,12 @@ void SetSkipIntroLogos(bool skip);
 void MountContentRoot(const std::string& root, const std::string& host_directory);
 void UnmountContentRoot(const std::string& root);
 bool IsContentRootMounted(const std::string& root);
+
+// Symbolic links (ObCreateSymbolicLink, ObDeleteSymbolicLink; warden_symlinks.h): every
+// guest path is resolved through them before its device is looked for. False when the
+// paths are not usable (Create) or the name is not linked (Delete).
+bool CreateSymbolicLink(std::string_view name, std::string_view target);
+bool DeleteSymbolicLink(std::string_view name);
 
 }  // namespace warden
 

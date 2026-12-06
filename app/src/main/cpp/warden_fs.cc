@@ -27,6 +27,7 @@
 #include "warden_fs.h"
 #include "warden_debug_mode.h"
 #include "warden_content_path.h"
+#include "warden_symlinks.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -265,9 +266,25 @@ std::string VolumeFolder(const std::string& volume) {
   return volume.empty() ? Root() : MountedFolder(volume).value_or(std::string());
 }
 
+// The title's symbolic links (ObCreateSymbolicLink, warden_symlinks.h).
+std::mutex g_links_mutex;
+symlinks::Table g_links;
+
 // A full guest path's location, or nullopt if it names a device this runtime does not
-// provide.
+// provide. A path under a symbolic link is first resolved through it.
 std::optional<GuestLocation> ParseGuestPath(std::string_view path) {
+  std::string resolved;
+  {
+    std::lock_guard<std::mutex> lock(g_links_mutex);
+    if (g_links.size()) {
+      auto through = g_links.Resolve(path);
+      if (!through) {
+        return std::nullopt;
+      }
+      resolved = std::move(*through);
+      path = resolved;
+    }
+  }
   if (StartsWithNoCase(path, "\\??\\")) {
     path.remove_prefix(4);
   }
@@ -911,6 +928,21 @@ void MountContentRoot(const std::string& root, const std::string& host_directory
     g_mounts[name] = host_directory;
   }
   XELOGI("content root {}: is {}", name, host_directory);
+}
+
+bool CreateSymbolicLink(std::string_view name, std::string_view target) {
+  bool made;
+  {
+    std::lock_guard<std::mutex> lock(g_links_mutex);
+    made = g_links.Add(name, target);
+  }
+  XELOGI("symbolic link {} -> {}{}", name, target, made ? "" : ": refused");
+  return made;
+}
+
+bool DeleteSymbolicLink(std::string_view name) {
+  std::lock_guard<std::mutex> lock(g_links_mutex);
+  return g_links.Remove(name);
 }
 
 bool IsContentRootMounted(const std::string& root) {

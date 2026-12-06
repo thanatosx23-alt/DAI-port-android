@@ -249,6 +249,33 @@ while no translated code exists:
   - **The binding** (`warden_imports_memory.cc`) is syntax-checked only.
   - **`MmFreePhysicalMemory`** keeps the memory, as `NtFreeVirtualMemory` does.
     **`MmMapIoSpace`** returns 0: there are no device registers.
+- **Symbolic links, driver calls, DPCs and three video calls (done).**
+  - **`ObCreateSymbolicLink` / `ObDeleteSymbolicLink`:** a title links a name of its
+    own ("cache:") to a device path and opens files through it. `warden_symlinks.cc`
+    keeps the table, with Xenia's canonical paths and a stripped `\??\`. Names are
+    matched without case, the longest name covering a path wins, and links to links
+    are followed up to 8 deep. `ParseGuestPath` (`warden_fs.cc`) resolves every path
+    through the table before looking for its device.
+    - **Tests:** `test_symbolic_links` (`tools/symlinks_host.cc`). Every mutation tried
+      is caught, apart from four that behave identically.
+  - **Share access, `IoCompleteRequest`, `IoInvalidDeviceRequest`:** only a title's own
+    file system driver calls these, and this runtime sends no request to one. They are
+    logged and answered as a driver with nothing open would be.
+  - **`NtDeviceIoControlFile`:** as Xenia, the two disk queries the cache code makes,
+    for Xenia's cache size. Any other code is refused.
+  - **`KeInitializeDpc` / `KeInsertQueueDpc`:** queued DPCs run in order on a host
+    thread attached to the guest, as the graphics interrupt is delivered. Queuing one
+    already queued returns FALSE. **`KiApcNormalRoutineNop`** does nothing.
+  - **`ExRegisterTitleTerminateNotification`:** routines are kept and logged but never
+    called, because the process ends with the title.
+  - **`ExEventObjectType`** and the mutant, semaphore and timer object types are
+    exported variables. Each gets an address of its own, which is all a title compares.
+  - **`VdCallGraphicsNotificationRoutines`, `VdEnableDisableClockGating`,
+    `VdSetDisplayModeOverride`:** answered 0, as Xenia does.
+  - **Still to do:** `NtQueueApcThread` needs APCs delivered at alertable waits,
+    which the runtime does not have yet.
+  - The bindings (`warden_imports_io.cc`, `warden_imports_dpc.cc`) are syntax-checked
+    only.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

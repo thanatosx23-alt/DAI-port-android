@@ -39,7 +39,11 @@ constexpr const char* kKernelLibrary = "xboxkrnl.exe";
 
 // xboxkrnl.exe ordinals (Xenia's xboxkrnl_table.inc).
 enum : uint32_t {
+  kExEventObjectType = 0x000E,
+  kExMutantObjectType = 0x0012,
+  kExSemaphoreObjectType = 0x0017,
   kExThreadObjectType = 0x001B,
+  kExTimerObjectType = 0x001C,
   kKeDebugMonitorData = 0x0059,
   kKeTimeStampBundle = 0x00AD,
   kXboxHardwareInfo = 0x0156,
@@ -60,7 +64,11 @@ struct Variable {
 
 const std::unordered_map<uint32_t, Variable>& KnownVariables() {
   static const std::unordered_map<uint32_t, Variable> known = {
+      {kExEventObjectType, {"ExEventObjectType", 0x40}},
+      {kExMutantObjectType, {"ExMutantObjectType", 0x40}},
+      {kExSemaphoreObjectType, {"ExSemaphoreObjectType", 0x40}},
       {kExThreadObjectType, {"ExThreadObjectType", 0x40}},
+      {kExTimerObjectType, {"ExTimerObjectType", 0x40}},
       {kKeDebugMonitorData, {"KeDebugMonitorData", 4}},
       {kKeTimeStampBundle, {"KeTimeStampBundle", 24}},
       {kXboxHardwareInfo, {"XboxHardwareInfo", 16}},
@@ -154,8 +162,9 @@ void Initialise(uint8_t* base, uint32_t ordinal, uint32_t address) {
       UpdateTimeStampBundle(base, address, 0, 0);  // at the load: nothing suspended yet
       break;
     default:
-      // Zero: no debug or certificate monitor, no global device yet, a thread object
-      // type nothing inspects, a module handle nothing dereferences yet.
+      // Zero: no debug or certificate monitor, no global device yet, object types
+      // nothing inspects (each its own address, which is all a title compares), a module
+      // handle nothing dereferences yet.
       break;
   }
 }
