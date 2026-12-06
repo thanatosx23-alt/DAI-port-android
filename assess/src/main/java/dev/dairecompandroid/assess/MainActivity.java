@@ -27,6 +27,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import dev.dairecompandroid.assess.core.Assessment;
 import dev.dairecompandroid.assess.core.Bytes;
+import dev.dairecompandroid.assess.core.Functions;
 import dev.dairecompandroid.assess.core.Report;
 import dev.dairecompandroid.assess.core.Stfs;
 import dev.dairecompandroid.assess.core.Xdvdfs;
@@ -750,6 +751,8 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
         note.setPadding(0, Ui.dp(this, 10), 0, 0);
         fmt.addView(note);
 
+        functionsCard(a, e);
+
         LinearLayout xdk = addCard("Built with (static libraries)");
         if (h.staticLibraries.isEmpty()) xdk.addView(Ui.text(this, "None listed.", 15, Ui.TEXT_DIM, false));
         for (Xex.StaticLibrary lib : h.staticLibraries) {
@@ -813,6 +816,34 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
                     + "update, not the game: left out here, listed in the report.", 14, Ui.TEXT_DIM, false);
             page.addView(note, Ui.fill(this, 12));
         }
+    }
+
+    /** The function count: XenonRecomp's starting list, and what it must add by analysis. */
+    private void functionsCard(Assessment a, Assessment.Executable e) {
+        Functions.Census f = e.functions;
+        if (f == null) return;
+        LinearLayout card = addCard("Functions");
+        if (f.error != null) {
+            card.addView(Ui.text(this, "Not counted: " + f.error, 15, Ui.TEXT_DIM, false));
+            return;
+        }
+        card.addView(Ui.field(this, "In .pdata", String.valueOf(f.functions), true));
+        card.addView(Ui.field(this, "With exception handlers", String.valueOf(f.withHandler), true));
+        card.addView(Ui.field(this, "Code they span", Bytes.size(f.functionBytes) + " of "
+                + Bytes.size(f.codeBytes) + " (" + Report.percent(f.functionBytes, f.codeBytes) + ")", false));
+        card.addView(Ui.field(this, "Call targets outside them", String.valueOf(f.callTargets), true));
+        card.addView(Ui.field(this, "Largest", Bytes.size(f.largest), false));
+        Functions.Census t = a.title != null ? a.title.functions : null;
+        boolean part = e.role.equals(Assessment.LAUNCHER) || e.role.equals(Assessment.MODULE);
+        if (t != null && t.error == null && part) {
+            card.addView(Ui.field(this, "Whole game (launcher + modules)", t.functions + " functions, "
+                    + t.callTargets + " call targets outside", false));
+        }
+        TextView note = Ui.text(this, "XenonRecomp starts from the .pdata table and adds the call targets "
+                + "outside it by analysis: those, and whatever neither finds, are a function map's hand work.",
+                14, Ui.TEXT_DIM, false);
+        note.setPadding(0, Ui.dp(this, 10), 0, 0);
+        card.addView(note);
     }
 
     private void importsPage() {

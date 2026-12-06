@@ -61,6 +61,7 @@ public final class Assessment {
         public long loadMillis;
         public Xex.Image image;  // data dropped after analysis; imports kept
         public List<GapRow> gap = new ArrayList<GapRow>();
+        public Functions.Census functions;  // null until the image has loaded
 
         public int implementedCount() {
             int n = 0;
@@ -342,6 +343,21 @@ public final class Assessment {
         }
         t.path = name.toString();
         t.headers = launcher.headers;
+        t.functions = new Functions.Census();
+        for (Executable e : parts) {
+            Functions.Census f = e.functions;
+            if (f == null || f.error != null) {
+                t.functions.error = e.path + ": " + (f == null ? "not counted" : f.error);
+                continue;
+            }
+            t.functions.pdataEntries += f.pdataEntries;
+            t.functions.functions += f.functions;
+            t.functions.withHandler += f.withHandler;
+            t.functions.functionBytes += f.functionBytes;
+            t.functions.codeBytes += f.codeBytes;
+            t.functions.largest = Math.max(t.functions.largest, f.largest);
+            t.functions.callTargets += f.callTargets;
+        }
         t.gap.addAll(union.values());
         Collections.sort(t.gap, BY_NAME);
         a.title = t;
@@ -459,6 +475,8 @@ public final class Assessment {
                 e.gap.add(r);
             }
             Collections.sort(e.gap, BY_NAME);
+            progress.update("Counting functions", from + (to - from) * 0.95f);
+            e.functions = Functions.count(e.image.data, e.headers.imageBase);
             e.image.data = null;  // the image can be large; keep only what was read from it
         }
         return e;

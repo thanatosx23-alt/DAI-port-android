@@ -65,6 +65,7 @@ public final class Report {
                 s.append("\n### The game's imports\n\n");
                 s.append("Launcher and title modules together, each import once: ")
                         .append(a.title.path).append(".\n");
+                functions(s, a.title.functions);
                 gap(s, a.title, "####");
             }
             List<Assessment.Executable> system = new ArrayList<Assessment.Executable>();
@@ -158,6 +159,25 @@ public final class Report {
         return s.toString();
     }
 
+    /** The function count, as XenonRecomp's first two passes would find them. */
+    static void functions(StringBuilder s, Functions.Census f) {
+        if (f == null) return;
+        if (f.error != null) {
+            s.append("- functions: not counted (").append(f.error).append(")\n");
+            return;
+        }
+        s.append("- functions: **").append(f.functions).append("** in .pdata (")
+                .append(f.withHandler).append(" with exception handlers), spanning ")
+                .append(Bytes.size(f.functionBytes)).append(" of ").append(Bytes.size(f.codeBytes))
+                .append(" code (").append(percent(f.functionBytes, f.codeBytes)).append("); ")
+                .append(f.callTargets).append(" call targets outside them; largest ")
+                .append(Bytes.size(f.largest)).append("\n");
+    }
+
+    public static String percent(long part, long whole) {
+        return whole <= 0 ? "-" : String.format(java.util.Locale.ROOT, "%.1f%%", 100.0 * part / whole);
+    }
+
     private static void gap(StringBuilder s, Assessment.Executable e, String heading) {
         int implemented = e.implementedCount();
         int variables = 0;
@@ -226,6 +246,7 @@ public final class Report {
         }
         s.append("- loaded in ").append(e.loadMillis).append(" ms (").append(e.image.blocks)
                 .append(" blocks)\n");
+        functions(s, e.functions);
         if (listGap) {
             gap(s, e, "####");
         } else {

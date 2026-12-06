@@ -83,6 +83,52 @@ def aes_cbc_encrypt(key, data):
     return enc.update(data) + enc.finalize()
 
 
+def bl(at, target, link=1):
+    return 0x48000000 | ((target - at) & 0x03FFFFFC) | link
+
+
+# The PE layout and functions every synthetic image carries, and what functions.py and
+# the app must count in it.
+FUNCTIONS = [  # (start rva, length in instructions, exception handler)
+    (0x2000, 0x40, True), (0x2100, 0x20, False), (0x2100, 0x10, False), (0x2400, 0x100, False)]
+CALLS = [  # (rva of the instruction, target rva, link)
+    (0x2010, 0x2108, 1),   # into a listed function: not counted
+    (0x2020, 0x3000, 1),   # uncovered code: counted
+    (0x2030, 0x3000, 1),   # the same target again: counted once
+    (0x2040, 0x2300, 1),   # uncovered, between functions: counted
+    (0x2420, 0x2200, 1),   # backwards, uncovered: counted
+    (0x2050, 0x11000, 1),  # into data: not counted
+    (0x2060, 0x2C00, 0),   # a plain branch, not a call: not counted
+    (0x2070, 0x2180, 1),   # exactly where a function ends: uncovered, counted
+    (0x2080, 0x217C, 1),   # its last instruction: covered, not counted
+]
+EXPECTED_FUNCTIONS = {"pdata_entries": 4, "functions": 3, "with_handler": 1,
+                      "function_bytes": 0x580, "code_bytes": 0x3000, "largest": 0x400,
+                      "call_targets": 4}
+
+
+def add_pe(image):
+    struct.pack_into("<I", image, 0x3C, 0x80)
+    image[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<HH", image, 0x84, 0x01F2, 3)
+    struct.pack_into("<H", image, 0x94, 0xE0)
+    table = 0x80 + 24 + 0xE0
+    for i, (name, rva, size, flags) in enumerate([(b".text", 0x2000, 0x3000, 0x60000020),
+                                                  (b".pdata", 0x9800, 0x40, 0x40000040),
+                                                  (b".rdata", 0x10000, 0x1000, 0x40000040)]):
+        h = table + 40 * i
+        image[h:h + 8] = name.ljust(8, b"\0")
+        struct.pack_into("<IIII", image, h + 8, size, rva, size, rva)
+        struct.pack_into("<I", image, h + 36, flags)
+    image[0x2000:0x5000] = struct.pack(">I", 0x60000000) * (0x3000 // 4)  # nop
+    for at, target, link in CALLS:
+        struct.pack_into(">I", image, at, bl(at, target, link))
+    image[0x9800:0x9840] = bytes(0x40)
+    for i, (rva, length, handler) in enumerate(FUNCTIONS):
+        struct.pack_into(">II", image, 0x9800 + 8 * i, BASE + rva,
+                         (int(handler) << 31) | (1 << 30) | (length << 8) | 4)
+
+
 def make_image(ordinals, structured=False, recs=None):
     """A deterministic image with import slots: random bytes (incompressible), or
     structured, compressible data for the Huffman-coded LZX cases."""
@@ -91,6 +137,7 @@ def make_image(ordinals, structured=False, recs=None):
     else:
         image = bytearray(hashlib.shake_256(b"dai-selftest").digest(IMAGE_SIZE))
     image[0:2] = b"MZ"
+    add_pe(image)
     image[0x8000:0x9000] = bytes(0x1000)  # a zero run, for the basic format's gaps
     slots = []
     for n, (i, _lib, _name, rtype) in enumerate(recs or RECORDS):
@@ -426,6 +473,8 @@ class DaiTools(unittest.TestCase):
         got = [(lib, o, t) for lib, o, t, _s in imports]
         want = [(lib, self.ordinals[i], "func" if t else "var") for i, lib, _n, t in RECORDS]
         self.assertEqual(got, want)
+        import functions
+        self.assertEqual(functions.count(out.read_bytes(), BASE), EXPECTED_FUNCTIONS)
 
     def test_plain_none(self): self.check_variant(False, 0)
     def test_plain_basic(self): self.check_variant(False, 1)
@@ -554,6 +603,9 @@ class JavaCore(unittest.TestCase):
                 ("huff-aes", True, 2, {"block_plan": [(A, 30000), (V, None)]}),
             ]
             (d / "imports.txt").write_text(expected_imports)
+            census = ";".join(str(EXPECTED_FUNCTIONS[k]) for k in (
+                "pdata_entries", "functions", "with_handler", "function_bytes", "code_bytes",
+                "largest", "call_targets"))
             for name, enc, comp, lzx in cases:
                 blob, image = build_xex(enc, comp, ordinals, lzx=lzx)
                 # The native loader is the reference: it must agree before Java is asked.
@@ -561,7 +613,8 @@ class JavaCore(unittest.TestCase):
                 (d / (name + ".bin")).write_bytes(image)
                 _f, native = xexlib.load_image(d / (name + ".xex"), image_out=str(d / "n.bin"))
                 self.assertEqual((d / "n.bin").read_bytes(), image, name)
-                manifest.append("xex\t%s.xex\t%s.bin\timports.txt" % (name, name))
+                manifest.append("xex\t%s.xex\t%s.bin\timports.txt\t%s"
+                                % (name, name, census))
             blob, _ = build_xex(False, 2, ordinals, corrupt=True)
             (d / "corrupt.xex").write_bytes(blob)
             manifest.append("xex-error\tcorrupt.xex\t-\tSHA-1")

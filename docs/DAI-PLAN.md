@@ -33,7 +33,8 @@ and shares the answer as Markdown. Record in
    none of the inherited archive code reads those - but the game reads its own data
    through the kernel's file APIs, so the runtime may need only to serve files, not
    understand them (as for Origins' sound banks).
-6. **Size.** Image size, and how many functions XenonAnalyse finds (Phase 1). Origins'
+6. **Size.** Image size, and how many functions there are (Phase 1): `tools/dai/functions.py`,
+   or DAI Assess 0.4.0's Executable page, count XenonRecomp's starting list. Origins'
    image is about 19 MB; a much larger one means proportionally longer device builds.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)

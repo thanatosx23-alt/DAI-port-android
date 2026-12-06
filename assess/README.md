@@ -14,7 +14,7 @@ storage permission: it reads only the documents you pick). About 90 KB.
 |---|---|
 | Discs | Each disc image you added, its state and progress; analyse, stop, remove. |
 | Overview | Files and data size, file types by size (chart), the engine layout the types suggest, the largest files, and each content package under `Content/` (an install disc's data): its header (format, content type, title, name) and, for STFS packages, what it holds. |
-| Executable | One chip per game executable (launcher, title modules; the console's `$SystemUpdate` is counted, not listed). Title and media ID, version, disc number, image base/entry/size, TLS, encryption and compression, the XDK libraries it was built with, its import libraries, and whether the loader read it. |
+| Executable | One chip per game executable (launcher, title modules; the console's `$SystemUpdate` is counted, not listed). Title and media ID, version, disc number, image base/entry/size, TLS, encryption and compression, the XDK libraries it was built with, its import libraries, whether the loader read it, and its functions: the `.pdata` count, the code they span, and the call targets outside them (for the launcher and modules, also the whole game's total). |
 | Imports | For the whole game (launcher and modules, each import once) or one executable: implemented vs missing (ring chart), missing by subsystem (bars), every missing import by name. |
 | Report | The whole assessment as Markdown, to share or save (e.g. to commit under `docs/data/`). |
 
@@ -48,7 +48,7 @@ export ANDROID_HOME=/path/to/android-sdk
 sudo apt-get install aapt dalvik-exchange apksigner zipalign android-sdk-platform-23
 # the XenonRecomp checkout the export names come from (see the top README)
 python3 tools/dai/build_assess_apk.py      # -> build/assess/dai-assess-<version>-debug.apk
-adb install -r build/assess/dai-assess-0.3.0-debug.apk
+adb install -r build/assess/dai-assess-0.4.0-debug.apk
 ```
 
 Signed with the repository's committed debug key (`app/debug.keystore`), as upstream signs

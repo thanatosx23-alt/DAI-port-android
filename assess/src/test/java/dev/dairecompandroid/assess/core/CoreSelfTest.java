@@ -83,6 +83,10 @@ public final class CoreSelfTest {
         if (!got.equals(expected)) {
             throw new AssertionError("imports " + got + " != " + expected);
         }
+        Functions.Census c = Functions.count(image.data, h.imageBase);
+        if (c.error != null) throw new AssertionError("functions: " + c.error);
+        check("functions", c.pdataEntries + ";" + c.functions + ";" + c.withHandler + ";"
+                + c.functionBytes + ";" + c.codeBytes + ";" + c.largest + ";" + c.callTargets, f[4]);
     }
 
     private static void checkXexError(File dir, String[] f) throws Exception {
@@ -151,6 +155,10 @@ public final class CoreSelfTest {
                     @Override public boolean cancelled() { return false; }
                 });
             }
+            if (a.title.functions == null || a.title.functions.error != null
+                    || a.title.functions.functions != 6) {
+                throw new AssertionError("title functions: launcher + module, 3 each");
+            }
             check("packages", a.packages.size(), 1);
             Assessment.PackageInfo pkg = a.packages.get(0);
             if (pkg.contents == null) throw new AssertionError("package not listed: " + pkg.error + " " + pkg.header.error);
@@ -160,7 +168,7 @@ public final class CoreSelfTest {
             for (String need : new String[] {"Import gap:", want[1], "The game's imports",
                     "Console system update (1 executables)", "title module",
                     "same as on", "Content packages (1)", "LIVE STFS | marketplace content",
-                    "82 files"}) {
+                    "82 files", "functions: **6** in .pdata", "functions: **3** in .pdata"}) {
                 if (!md.contains(need)) throw new AssertionError("report lacks \"" + need + "\"");
             }
         }
