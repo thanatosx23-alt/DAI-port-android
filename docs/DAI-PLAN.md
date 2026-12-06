@@ -317,8 +317,9 @@ instructions" group (every form in the two tables, plus the CR6 result of `vcmpg
 and `vcmpgtuh.`). `tools/dai/test_vmx_ops.py` checks each one end to end: it encodes the
 instruction, has a built XenonRecomp translate it, compiles and runs the result, and
 compares it with a big-endian PowerPC model on random and edge inputs (5,824 checks of 60
-forms pass). Still open: 55 `vpkd3d128` float16_4 packs with an unexpected pack field
-and one `rlwimi.` in DA3.Main, then `longjmp`/`setjmp` and compiling the output.
+forms pass). The second recompile left no unrecognized instruction; a second group then
+took its last warnings (55 `vpkd3d128` float16_4 packs with other pack/shift fields and
+one `rlwimi.`), checked the same way. Next: `longjmp`/`setjmp` and compiling the output.
 
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 

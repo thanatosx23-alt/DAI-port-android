@@ -87,3 +87,11 @@ All four modules recompiled with no unrecognized instruction left.
 | DA3.Splash | 36 | ~68 MB | 0 (was 4,702) | 0 (was 36) | 0 |
 | Default | 3 | ~1.1 MB | 0 | 0 | 0 |
 | Engine.BuildInfo | 2 | ~0.4 MB | 0 | 0 | 0 |
+
+The second part of the group, "DAI Phase 1 float16_4 and rlwimi.", takes the last two:
+`vpkd3d128` float16_4 now takes any pack (1 to 3) and shift (0 to 3) by Xenia's permute
+table (upstream handled pack 2 with shifts 0 to 2 only, and gives the same words there),
+and `rlwimi.` sets CR0. The half conversion is still upstream's.
+
+Default and Engine.BuildInfo have no floating-point or vector instructions at all, so
+the six fpr/vmx save and restore helpers are absent from them, not missed.

@@ -549,6 +549,64 @@ DAI_EDITS = [
      '    }\n'),
 ]
 
+# DAI Phase 1, second part: the warnings the second recompile still printed in DA3.Main.
+#  - vpkd3d128 float16_4 with a pack or shift other than upstream's one case (pack 2,
+#    shift 0 to 2): the four halves (converted as upstream does) form the packed value's
+#    words 2 (x, y) and 3 (z, w), placed by Xenia's permute table for any pack and shift,
+#    as the float16_2 case above does. Upstream's own case gives the same words.
+#  - rlwimi. sets CR0.
+DAI2_MARKER = "DAI Phase 1 float16_4 and rlwimi."
+
+DAI2_EDITS = [
+    ("vpkd3d128 float16_4: any pack and shift",
+     '            if (insn.operands[3] != 2 || insn.operands[4] > 2)\n'
+     '                fmt::println("Unexpected float16_4 pack instruction at {:X}", base);\n',
+     '            // DAI Phase 1 float16_4 and rlwimi. (tools/patch_xenonrecomp.py): the halves\n'
+     '            // go to the temp vector\'s u16[4 + i], then the permute below places them.\n'
+     '            if (insn.operands[3] < 1 || insn.operands[3] > 3)\n'
+     '            {\n'
+     '                fmt::println("Unexpected float16_4 pack instruction at {:X}", base);\n'
+     '                println("\\t__builtin_debugtrap();");\n'
+     '                break;\n'
+     '            }\n'),
+    ("vpkd3d128 float16_4: each half to the temp vector",
+     'v(insn.operands[0]), i+(2*insn.operands[4]), vTemp(), temp());',
+     'vTemp(), 4 + i, vTemp(), temp());'),
+    ("vpkd3d128 float16_4: its sign, then the permute",
+     'v(insn.operands[0]), i+(2*insn.operands[4]), v(insn.operands[1]), i);\n'
+     '            }\n'
+     '            break;\n',
+     'vTemp(), 4 + i, v(insn.operands[1]), i);\n'
+     '            }\n'
+     '            {\n'
+     '                // The packed value\'s words: 0, 0, (x << 16) | y, (z << 16) | w - the\n'
+     '                // temp vector\'s u32[3] and u32[2]. Per pack (1: 32-bit, 2 and 3: 64-bit)\n'
+     '                // and shift, each result word as {from the packed value?, which word}.\n'
+     '                static constexpr uint8_t kPermute4[3][4][8] = {\n'
+     '                    {{0, 0, 0, 1, 0, 2, 1, 3}, {0, 0, 0, 1, 1, 3, 0, 3}, {0, 0, 1, 3, 0, 2, 0, 3}, {1, 3, 0, 1, 0, 2, 0, 3}},\n'
+     '                    {{0, 0, 0, 1, 1, 2, 1, 3}, {0, 0, 1, 2, 1, 3, 0, 3}, {1, 2, 1, 3, 0, 2, 0, 3}, {1, 3, 0, 1, 0, 2, 0, 3}},\n'
+     '                    {{0, 0, 0, 1, 1, 2, 1, 3}, {0, 0, 1, 2, 1, 3, 0, 3}, {1, 2, 1, 3, 0, 2, 0, 3}, {0, 0, 0, 1, 0, 2, 1, 2}},\n'
+     '                };\n'
+     '                const uint8_t* control = kPermute4[insn.operands[3] - 1][insn.operands[4] & 3];\n'
+     '                for (size_t word = 0; word < 4; word++)\n'
+     '                {\n'
+     '                    const size_t from = control[word * 2], index = control[word * 2 + 1];\n'
+     '                    if (from)\n'
+     '                        println("\\t{}.u32[{}] = {};", v(insn.operands[0]), 3 - word, index >= 2 ? fmt::format("{}.u32[{}]", vTemp(), 5 - index) : std::string("0"));\n'
+     '                    else if (index != word)\n'
+     '                        println("\\t{}.u32[{}] = {}.u32[{}];", v(insn.operands[0]), 3 - word, v(insn.operands[0]), 3 - index);\n'
+     '                }\n'
+     '            }\n'
+     '            break;\n'),
+    ("rlwimi.: CR0 from the result",
+     '        println("\\t{}.u64 = (__builtin_rotateleft32({}.u32, {}) & 0x{:X}) | ({}.u64 & 0x{:X});", r(insn.operands[0]), r(insn.operands[1]), insn.operands[2], mask, r(insn.operands[0]), ~mask);\n'
+     '        break;\n',
+     '        println("\\t{}.u64 = (__builtin_rotateleft32({}.u32, {}) & 0x{:X}) | ({}.u64 & 0x{:X});", r(insn.operands[0]), r(insn.operands[1]), insn.operands[2], mask, r(insn.operands[0]), ~mask);\n'
+     '        if (strchr(insn.opcode->name, \'.\'))\n'
+     '            println("\\t{}.compare<int32_t>({}.s32, 0, {});", cr(0), r(insn.operands[0]), xer());\n'
+     '        break;\n'),
+]
+
 # Each group: the file (under third_party/XenonRecomp), the marker a patched file holds,
 # the edits. Groups are applied in order, each once.
 GROUPS = [
@@ -557,6 +615,7 @@ GROUPS = [
     ("XenonRecomp/main.cpp", PREFIX_MARKER, PREFIX_EDITS_MAIN),
     ("XenonRecomp/recompiler.cpp", PREFIX_MARKER, PREFIX_EDITS_CPP),
     ("XenonRecomp/recompiler.cpp", DAI_MARKER, DAI_EDITS),
+    ("XenonRecomp/recompiler.cpp", DAI2_MARKER, DAI2_EDITS),
 ]
 
 

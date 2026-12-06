@@ -197,6 +197,48 @@ VECTOR_CASES.append(dict(name="vrfip", word=vx(650, a=0), floats=True,
 VECTOR_CASES.append(dict(name="vrfip128", word=vx128(6, 944, a=0) | 0, floats=True,
                          model=lambda i: {"v3": vrfip(i["v2"])}))
 
+
+
+def half_upstream(bits):
+    """A float's bits as XenonRecomp's float16_4 case makes a half (upstream's
+    conversion: IEEE layout, no rounding, NaN and |x| > 65504 to 0x7FFF, denormals made)."""
+    f = struct.unpack(">f", struct.pack(">I", bits & 0x7FFFFFFF))[0]
+    e8 = 0xFF if math.isnan(f) or f > 65504.0 else (bits & 0x7F800000) >> 23
+    m = (bits & 0x7FE000) >> 13 if e8 != 0xFF else 0
+    if e8 == 0xFF:
+        h = 0x7FFF
+    elif e8 > 0x70:
+        h = ((e8 - 0x70) << 10) + m
+    else:
+        h = 0 if 0x71 - e8 > 31 else (0x400 + m) >> (0x71 - e8)
+    return (h | (bits & 0x80000000) >> 16) & 0xFFFF
+
+
+# Xenia's permute table for vpkd3d128: per pack (1-3) and shift (0-3), each result word
+# as (from the packed value?, which word).
+D3D_PERMUTE = [
+    [[0, 0, 0, 1, 0, 2, 1, 3], [0, 0, 0, 1, 1, 3, 0, 3], [0, 0, 1, 3, 0, 2, 0, 3], [1, 3, 0, 1, 0, 2, 0, 3]],
+    [[0, 0, 0, 1, 1, 2, 1, 3], [0, 0, 1, 2, 1, 3, 0, 3], [1, 2, 1, 3, 0, 2, 0, 3], [1, 3, 0, 1, 0, 2, 0, 3]],
+    [[0, 0, 0, 1, 1, 2, 1, 3], [0, 0, 1, 2, 1, 3, 0, 3], [1, 2, 1, 3, 0, 2, 0, 3], [0, 0, 0, 1, 0, 2, 1, 2]],
+]
+
+
+def vpkd3d_float16_4(d, b, pack, shift):
+    x, y, z, w = [half_upstream(e) for e in u32s(b)]
+    packed = [0, 0, x << 16 | y, z << 16 | w]
+    old = u32s(d)
+    control = D3D_PERMUTE[pack - 1][shift]
+    return p32([packed[control[k * 2 + 1]] if control[k * 2] else old[control[k * 2 + 1]]
+                for k in range(4)])
+
+
+for _pack in (1, 2, 3):
+    for _shift in (0, 1, 2, 3):
+        VECTOR_CASES.append(dict(
+            name="vpkd3d128", word=(6 << 26) | (3 << 21) | (5 << 18) | (_pack << 16) | (2 << 11)
+            | (_shift << 6) | (1552 & 0x730), floats=True,
+            model=lambda i, p=_pack, s=_shift: {"v3": vpkd3d_float16_4(i["v3"], i["v2"], p, s)}))
+
 M64 = (1 << 64) - 1
 
 
@@ -237,6 +279,34 @@ for _me in (0, 31, 47, 63):
         "r3": rotl(i["r4"], i["r5"] & 63, 64) & m}))
     SCALAR_CASES.append(scalar_case("rldcr.", mds(9, 1, 3, 4, 5, _me), lambda i, m=_mask: dict(
         r3=rotl(i["r4"], i["r5"] & 63, 64) & m, **cr0_of(rotl(i["r4"], i["r5"] & 63, 64) & m))))
+
+
+def rlwimi_model(sh, mb, me, record):
+    def model(i):
+        rot = rotl(i["r4"] & 0xFFFFFFFF, sh, 32)
+        rot = rot | rot << 32
+        mask = 0
+        for bit in range(32):  # mb to me, wrapping; bit 0 is the word's top bit
+            if (mb <= me and mb <= bit <= me) or (mb > me and (bit >= mb or bit <= me)):
+                mask |= 1 << (31 - bit)
+        r3 = (rot & mask) | (i["r3"] & ~mask & M64)
+        # The low word only: with a wrapping mask the PowerPC's upper word takes the
+        # rotated word too, which XenonRecomp (as upstream) leaves 0; the 360's 32-bit
+        # code never reads it.
+        out = {"r3lo": r3 & 0xFFFFFFFF}
+        if record:
+            low = r3 & 0xFFFFFFFF
+            low = low - (1 << 32) if low >> 31 else low
+            out["cr0"] = (int(low < 0), int(low > 0), int(low == 0))
+        return out
+    return model
+
+
+for _sh, _mb, _me in ((0, 0, 31), (8, 16, 23), (31, 0, 0), (4, 28, 3)):
+    for _rc in (0, 1):
+        SCALAR_CASES.append(scalar_case("rlwimi." if _rc else "rlwimi",
+                                        (20 << 26) | (4 << 21) | (3 << 16) | (_sh << 11) | (_mb << 6) | (_me << 1) | _rc,
+                                        rlwimi_model(_sh, _mb, _me, _rc)))
 
 
 def cr_or(bt, ba, bb, complement):
@@ -464,6 +534,7 @@ def main():
             got = {"v3": bytes.fromhex(fields[1]), "r3": int(fields[2], 16), "r4": int(fields[3], 16),
                    "r5": int(fields[4], 16), "cr": tuple(int(ch) for ch in fields[5])}
             got["cr0"] = got["cr"][0:3]
+            got["r3lo"] = got["r3"] & 0xFFFFFFFF
             got["cr6"] = (got["cr"][24], got["cr"][26])
             want = c["model"](i)
             for key, value in want.items():
