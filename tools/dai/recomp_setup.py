@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""
+recomp_setup.py - Phase 1's first step: Inquisition's executables, and a XenonRecomp
+configuration to start from for each.
+
+Origins' port starts from DAORecomp's finished configuration. Inquisition has none, so
+this makes the starting point (docs/DAI-PLAN.md, Phase 1) from your own disc:
+
+  extract  copies the game's executables off a disc image (or an extracted folder) into
+           work/dai/xex/ - the launcher and its title modules: every .xex outside
+           $SystemUpdate that carries the title's ID (Inquisition: Default.xex,
+           DA3.Main.xex, DA3.Splash.xex, Engine.BuildInfo.xex) - and records each one's
+           SHA-1, version and image range in work/dai/manifest.json.
+  config   loads each executable with the app's own loader, finds the register save and
+           restore helpers XenonRecomp needs by their instruction sequences, and writes
+           work/dai/config/<module>.toml with every optimisation off and skip_lr off
+           (the exception search, warden_seh.cc, reads the saved return addresses).
+  analyse  runs XenonAnalyse on each executable for its jump tables
+           (work/dai/config/<module>_switch_tables.toml).
+  recompile  runs XenonRecomp on each configuration into work/dai/ppc/<module>/.
+  status   says what is there and what is next; changes nothing.
+
+Everything it writes is under work/, which git ignores: the executables are game
+material, and the generated C++ is translated game code. Neither is ever committed.
+
+What it cannot find by itself: longjmp and setjmp (the README of XenonRecomp: look for
+the caller of RtlUnwind), and functions whose bounds the analysis gets wrong. Those are
+the hand work of Phase 1, added to the configuration as recompiles fail.
+
+Usage:
+  python3 tools/dai/recomp_setup.py extract "DAI disc 2.iso"
+  python3 tools/dai/recomp_setup.py config
+  python3 tools/dai/recomp_setup.py analyse   --bin path/to/XenonAnalyse
+  python3 tools/dai/recomp_setup.py recompile --bin path/to/XenonRecomp
+  python3 tools/dai/recomp_setup.py status
+"""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import xexlib  # noqa: E402
+from disc_info import DiscSource  # noqa: E402
+from functions import sections  # noqa: E402
+
+ROOT = HERE.parent.parent
+WORK = ROOT / "work" / "dai"
+TITLE_ID = "45410997"  # Dragon Age: Inquisition (docs/data/dai-step0-findings.md)
+PPC_CONTEXT = xexlib.XENON_UTILS / "ppc_context.h"
+
+
+# ------------------------------------------------------------------ helpers by pattern
+#
+# The compiler's register save/restore helpers, as XenonRecomp's README describes them.
+# Each is matched by its whole run of register moves, not only the first instruction,
+# so that a stray word in data does not pass for one.
+
+def _gpr_run(op):
+    # std/ld rN, -(0x98 - 8*(N-14))(r1), N = 14..31
+    return [op | n << 21 | 1 << 16 | ((-0x98 + 8 * (n - 14)) & 0xFFFC) for n in range(14, 32)]
+
+
+def _fpr_run(op):
+    # stfd/lfd fN, -(0x90 - 8*(N-14))(r12), N = 14..31
+    return [op | n << 21 | 12 << 16 | ((-0x90 + 8 * (n - 14)) & 0xFFFF) for n in range(14, 32)]
+
+
+def _vmx14_run(xo):
+    # li r11, -0x120 + 0x10*k ; stvx/lvx v(14+k), r11, r12   k = 0..17
+    out = []
+    for k in range(18):
+        out += [0x39600000 | ((-0x120 + 0x10 * k) & 0xFFFF),
+                0x7C000000 | (14 + k) << 21 | 11 << 16 | 12 << 11 | xo << 1]
+    return out
+
+
+HELPERS = [  # (TOML key, what it is, the words it starts with)
+    ("restgprlr_14_address", "__restgprlr_14", _gpr_run(0xE8000000)),
+    ("savegprlr_14_address", "__savegprlr_14", _gpr_run(0xF8000000)),
+    ("restfpr_14_address", "__restfpr_14", _fpr_run(0xC8000000)),
+    ("savefpr_14_address", "__savefpr_14", _fpr_run(0xD8000000)),
+    ("restvmx_14_address", "__restvmx_14", _vmx14_run(103)),
+    ("savevmx_14_address", "__savevmx_14", _vmx14_run(231)),
+    ("restvmx_64_address", "__restvmx_64", [0x3960FC00, 0x100B60CB]),
+    ("savevmx_64_address", "__savevmx_64", [0x3960FC00, 0x100B61CB]),
+]
+
+
+def _vmx64_rest_ok(image, off):
+    """The 64-register helpers: li r11 steps by 0x10 up to -0x10, each followed by a
+    VMX128 (primary opcode 4) store or load. Register fields of VMX128 are split, so
+    only the first pair is matched exactly (in HELPERS)."""
+    for k in range(64):
+        o = off + 8 * k
+        if o + 8 > len(image):
+            return False
+        li, vmx = struct.unpack_from(">II", image, o)
+        if li != 0x39600000 | ((-0x400 + 0x10 * k) & 0xFFFF) or vmx >> 26 != 4:
+            return False
+    return True
+
+
+def find_helpers(image, base):
+    """{toml key: [addresses]} for every helper; more than one address is ambiguous."""
+    found = {key: [] for key, _n, _w in HELPERS}
+    code = [(rva, min(rva + size, len(image))) for _n, rva, size, is_code in sections(image)
+            if is_code]
+    for key, _name, words in HELPERS:
+        first = struct.pack(">I", words[0])
+        pattern = b"".join(struct.pack(">I", w) for w in words)
+        for lo, hi in code:
+            at = image.find(first, lo, hi)
+            while at != -1:
+                if at % 4 == 0 and image[at:at + len(pattern)] == pattern and \
+                        (not key.endswith("vmx_64_address") or _vmx64_rest_ok(image, at)):
+                    found[key].append(base + at)
+                at = image.find(first, at + 1, hi)
+    return found
+
+
+# ------------------------------------------------------------------ extract
+
+def sha1(data):
+    return hashlib.sha1(data).hexdigest()
+
+
+def game_executables(source, title_id):
+    """[(path on disc, headers)] for the title's own executables."""
+    out = []
+    for rel, _size in sorted(source.walk()):
+        parts = pathlib.PurePosixPath(rel)
+        if parts.suffix.lower() != ".xex" or any(p.lower() == "$systemupdate"
+                                                  for p in parts.parts):
+            continue
+        try:
+            info = xexlib.parse_headers(source.read(rel, limit=0x40000))
+        except Exception:  # noqa: BLE001 - a header too large for the first read
+            info = xexlib.parse_headers(source.read(rel))
+        if info.get("execution", {}).get("title_id") == title_id:
+            out.append((rel, info))
+    return out
+
+
+def cmd_extract(a):
+    source = DiscSource(a.source)
+    found = game_executables(source, a.title_id)
+    if not found:
+        raise SystemExit("error: no executable with title ID %s on %s (is it the right "
+                         "disc? python3 tools/dai/disc_info.py lists them)"
+                         % (a.title_id, a.source))
+    xex_dir = a.work / "xex"
+    xex_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {"title_id": a.title_id, "modules": []}
+    names = set()
+    for rel, info in found:
+        name = pathlib.PurePosixPath(rel).name
+        if name.lower() in names:
+            raise SystemExit("error: two executables named %s on the disc" % name)
+        names.add(name.lower())
+        blob = source.read(rel)
+        (xex_dir / name).write_bytes(blob)
+        ex = info["execution"]
+        manifest["modules"].append({
+            "name": name, "disc_path": rel, "sha1": sha1(blob), "bytes": len(blob),
+            "version": ex["version"], "media_id": ex["media_id"],
+            "dll": bool(info["module_flags"] & 0x08),
+            "image_base": "%08X" % info["image_base"],
+            "image_size": "%X" % info.get("image_size", 0),
+            "compression": xexlib.COMPRESSION.get(info.get("compression"), "?"),
+        })
+        print("  %-22s %8.1f MiB  sha1 %s  base %08X" % (name, len(blob) / 1048576.0,
+                                                        sha1(blob)[:12], info["image_base"]))
+    overlaps = check_ranges(manifest["modules"])
+    for o in overlaps:
+        print("  !! %s" % o)
+    (a.work / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print("%d executables -> %s (git ignores work/: never commit them)"
+          % (len(found), rel_to_root(xex_dir)))
+    return 1 if overlaps else 0
+
+
+def check_ranges(modules):
+    """Overlapping image ranges would give two modules the same sub_ names."""
+    spans = sorted((int(m["image_base"], 16), int(m["image_size"], 16), m["name"])
+                   for m in modules)
+    return ["%s and %s overlap" % (spans[i][2], spans[i + 1][2])
+            for i in range(len(spans) - 1) if spans[i][0] + spans[i][1] > spans[i + 1][0]]
+
+
+# ------------------------------------------------------------------ config
+
+def load_manifest(work):
+    path = work / "manifest.json"
+    if not path.is_file():
+        raise SystemExit("error: %s missing - run extract first" % rel_to_root(path))
+    return json.loads(path.read_text())
+
+
+def rel_to_root(path):
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def stem(name):
+    return name[:-4] if name.lower().endswith(".xex") else name
+
+
+def toml_for(module, helpers, config_dir, xex_path, out_dir):
+    rel = lambda p: os.path.relpath(p, config_dir).replace(os.sep, "/")  # noqa: E731
+    lines = [
+        "# %s: a starting configuration made by tools/dai/recomp_setup.py config." % module["name"],
+        "# sha1 %s, version %s, image %s + 0x%s." % (module["sha1"], module["version"],
+                                                    module["image_base"], module["image_size"]),
+        "# Phase 1 (docs/DAI-PLAN.md) corrects it by hand as recompiles fail.",
+        "[main]",
+        'file_path = "%s"' % rel(xex_path),
+        'out_directory_path = "%s"' % rel(out_dir),
+        'switch_table_file_path = "%s_switch_tables.toml"' % stem(module["name"]),
+        "",
+        "# All off until a recompilation runs. skip_lr stays off for good: the exception",
+        "# search (warden_seh.cc) reads the return addresses translated code saves.",
+    ]
+    for key in ("skip_lr", "skip_msr", "ctr_as_local", "xer_as_local", "reserved_as_local",
+                "cr_as_local", "non_argument_as_local", "non_volatile_as_local"):
+        lines.append("%s = false" % key)
+    lines += ["", "# Register save and restore helpers, found by their instruction runs."]
+    for key, name, _w in HELPERS:
+        addrs = helpers[key]
+        if len(addrs) == 1:
+            lines.append("%s = 0x%08X" % (key, addrs[0]))
+        elif addrs:
+            lines.append("# %s = ?  # %s: %d candidates, pick one: %s"
+                         % (key, name, len(addrs), ", ".join("0x%08X" % x for x in addrs)))
+        else:
+            lines.append("# %s = ?  # %s: not found" % (key, name))
+    lines += [
+        "",
+        "# longjmp_address / setjmp_address: not found automatically (look for the caller",
+        "# of RtlUnwind; setjmp usually follows it). Leave out if the module has neither.",
+        "",
+        "invalid_instructions = [",
+        "    { data = 0x00000000, size = 4 }, # padding",
+        "]",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def cmd_config(a):
+    manifest = load_manifest(a.work)
+    config_dir = a.work / "config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    missing_total = 0
+    for module in manifest["modules"]:
+        xex_path = a.work / "xex" / module["name"]
+        blob = xex_path.read_bytes()
+        if sha1(blob) != module["sha1"]:
+            raise SystemExit("error: %s changed since extract (sha1)" % module["name"])
+        with tempfile.TemporaryDirectory() as tmp:
+            image_path = pathlib.Path(tmp) / "image.bin"
+            fields, _imports = xexlib.load_image(xex_path, image_out=str(image_path))
+            image = image_path.read_bytes()
+        base = int(fields["base"], 16)
+        helpers = find_helpers(image, base)
+        out_dir = a.work / "ppc" / stem(module["name"])
+        path = config_dir / ("%s.toml" % stem(module["name"]))
+        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir))
+        unresolved = [n for k, n, _w in HELPERS if len(helpers[k]) != 1]
+        missing_total += len(unresolved)
+        print("  %-22s helpers %d/%d%s -> %s"
+              % (module["name"], len(HELPERS) - len(unresolved), len(HELPERS),
+                 " (to resolve: %s)" % ", ".join(unresolved) if unresolved else "",
+                 rel_to_root(path)))
+    return 0
+
+
+# ------------------------------------------------------------------ analyse / recompile
+
+def run_tool(a, label, command_for):
+    manifest = load_manifest(a.work)
+    if not pathlib.Path(a.bin).is_file():
+        raise SystemExit("error: %s not found: %s" % (label, a.bin))
+    logs = a.work / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    for module in manifest["modules"]:
+        command, log_name = command_for(module)
+        log = logs / log_name
+        with open(log, "w", encoding="utf-8", errors="replace") as fh:
+            r = subprocess.run(command, stdout=fh, stderr=subprocess.STDOUT,
+                               cwd=str(a.work / "config"))
+        print("  %-22s %s  (log %s)" % (module["name"], "ok" if r.returncode == 0
+                                        else "FAILED, exit %d" % r.returncode,
+                                        rel_to_root(log)))
+        failed += r.returncode != 0
+    return 1 if failed else 0
+
+
+def cmd_analyse(a):
+    def command(module):
+        s = stem(module["name"])
+        return ([a.bin, str(a.work / "xex" / module["name"]),
+                 str(a.work / "config" / ("%s_switch_tables.toml" % s))],
+                "analyse_%s.log" % s)
+    return run_tool(a, "XenonAnalyse", command)
+
+
+def cmd_recompile(a):
+    def command(module):
+        s = stem(module["name"])
+        (a.work / "ppc" / s).mkdir(parents=True, exist_ok=True)  # XenonRecomp won't
+        return ([a.bin, str(a.work / "config" / ("%s.toml" % s)), str(PPC_CONTEXT)],
+                "recompile_%s.log" % s)
+    return run_tool(a, "XenonRecomp", command)
+
+
+# ------------------------------------------------------------------ status
+
+def cmd_status(a):
+    path = a.work / "manifest.json"
+    if not path.is_file():
+        print("no executables yet: python3 tools/dai/recomp_setup.py extract <disc.iso>")
+        return 1
+    manifest = json.loads(path.read_text())
+    next_step = None
+    for module in manifest["modules"]:
+        s = stem(module["name"])
+        xex = a.work / "xex" / module["name"]
+        config = a.work / "config" / ("%s.toml" % s)
+        tables = a.work / "config" / ("%s_switch_tables.toml" % s)
+        out = a.work / "ppc" / s
+        state = {
+            "xex": xex.is_file() and sha1(xex.read_bytes()) == module["sha1"],
+            "config": config.is_file(),
+            "helpers": config.is_file() and "= ?" not in config.read_text(),
+            "switch tables": tables.is_file(),
+            "recompiled": out.is_dir() and any(out.glob("*.cpp")),
+        }
+        print("  %-22s %s" % (module["name"], "  ".join(
+            "%s %s" % (k, "yes" if v else "no") for k, v in state.items())))
+        for step, key in (("extract", "xex"), ("config", "config"),
+                          ("resolve helpers by hand in the TOML", "helpers"),
+                          ("analyse --bin <XenonAnalyse>", "switch tables"),
+                          ("recompile --bin <XenonRecomp>", "recompiled")):
+            if not state[key]:
+                next_step = next_step or step
+                break
+    print("next: %s" % (next_step or "fix what the recompile logs report, then build "
+                        "the output for arm64"))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--work", type=pathlib.Path, default=WORK,
+                    help="working folder (default work/dai, which git ignores)")
+    sub = ap.add_subparsers(dest="command", required=True)
+    e = sub.add_parser("extract", help="copy the game's executables off a disc")
+    e.add_argument("source", help="a disc image, or a folder extracted from one")
+    e.add_argument("--title-id", default=TITLE_ID, help="title ID to take (hex)")
+    sub.add_parser("config", help="write a starting XenonRecomp configuration per module")
+    for name in ("analyse", "recompile"):
+        p = sub.add_parser(name, help="run XenonAnalyse / XenonRecomp on every module")
+        p.add_argument("--bin", required=True, help="path to the program")
+    sub.add_parser("status", help="what is there and what is next")
+    a = ap.parse_args()
+    a.work = a.work.resolve()
+    if a.command == "extract":
+        a.title_id = a.title_id.upper()
+    return {"extract": cmd_extract, "config": cmd_config, "analyse": cmd_analyse,
+            "recompile": cmd_recompile, "status": cmd_status}[a.command](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

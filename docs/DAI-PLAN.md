@@ -285,6 +285,29 @@ be built: XenonAnalyse for the first pass, then iterating on recompile errors an
 `tools/find_missed_switches.py`'s findings. Upstream's `tools/recompile.py` is the
 driver to adapt (`config/DAO*.toml` become this title's).
 
+**Started (2026-12): `tools/dai/recomp_setup.py`.** It makes the starting point from your
+own disc, all under `work/dai/` (git ignores it; nothing there is ever committed):
+
+1. `extract <disc.iso>` copies the title's executables (every `.xex` outside
+   `$SystemUpdate` with title ID 45410997: `Default.xex`, `DA3.Main.xex`, `DA3.Splash.xex`,
+   `Engine.BuildInfo.xex`) to `work/dai/xex/` and records their SHA-1s, versions and
+   image ranges in `work/dai/manifest.json`. Overlapping image ranges are reported, since
+   two modules would then share `sub_` names. Step 0 measured none.
+2. `config` loads each with the app's loader and writes `work/dai/config/<module>.toml`.
+   It finds the eight register save and restore helpers by their whole instruction runs,
+   and lists the candidates when there is more than one. Every optimisation is off, and
+   `skip_lr` stays off (the exception search above needs it). `longjmp` and `setjmp` are
+   left for hand work.
+3. `analyse --bin <XenonAnalyse>` writes each module's jump tables, and
+   `recompile --bin <XenonRecomp>` writes `work/dai/ppc/<module>/`. XenonRecomp reads LZX
+   executables itself.
+4. `status` says which step is next.
+
+Tested on a synthetic disc by `test_recomp_setup`, with stand-ins for the two programs.
+Not yet run on the real discs. XenonRecomp and XenonAnalyse are built as upstream's
+`docs/TOOLCHAIN.md` describes; whether this title needs the instructions upstream's patch
+adds (`tools/patch_xenonrecomp.py`) shows in the first recompile's log.
+
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 
 ## Phase 2 - host boot (no Android)

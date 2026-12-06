@@ -1643,6 +1643,122 @@ class DaiTools(unittest.TestCase):
         self.assertEqual(sum(l.startswith("bind ") for l in lines), 3, out)
         self.assertEqual(sum(l.startswith("call ") for l in lines), 3, out)
 
+    def test_recomp_setup(self):
+        """Phase 1's starting point (recomp_setup.py): the title's executables off a
+        disc, $SystemUpdate's and other titles' left, and a configuration for each with
+        the register helpers found by their whole instruction runs - not by a lone first
+        word, not in data, and not chosen when there are two."""
+        import recomp_setup as rs
+        if os.name == "nt":
+            self.skipTest("the stand-in programs are shell scripts")
+        words = {key: w for key, _n, w in rs.HELPERS}
+
+        def run(at, ws):
+            return {at: b"".join(struct.pack(">I", w) for w in ws)}
+
+        def vmx64(store):
+            out = []
+            for k in range(64):
+                out += [0x39600000 | ((-0x400 + 0x10 * k) & 0xFFFF),
+                        (0x100B61CB if store else 0x100B60CB) if k == 0 else 0x10000003]
+            return out
+        patches = {}
+        for at, key in ((0x3100, "savegprlr_14_address"), (0x3200, "restgprlr_14_address"),
+                        (0x3300, "savefpr_14_address"), (0x3400, "restfpr_14_address"),
+                        (0x3500, "savevmx_14_address"), (0x3600, "restvmx_14_address"),
+                        (0x4400, "savevmx_14_address")):  # twice: ambiguous
+            patches.update(run(at, words[key]))
+        patches.update(run(0x3800, vmx64(True)))
+        patches.update(run(0x3A00, vmx64(False)))
+        patches.update(run(0x4000, words["restfpr_14_address"][:1]))  # a lone first word
+        patches.update(run(0x10100, words["restgprlr_14_address"]))   # in .rdata, not code
+        broken = vmx64(True)
+        broken[2 * 40] = 0x39600000  # its li r11 steps break off at register 104
+        patches.update(run(0x4800, broken))
+
+        main_base = 0x83000000
+        default, _ = build_xex(False, 2, self.ordinals, patches=patches)
+        module, _ = build_xex(False, 0, self.ordinals, base=main_base, module_flags=0x08,
+                              patches=patches)
+        other, _ = build_xex(False, 0, self.ordinals, title_id=0x4541FFFD)
+        disc = build_disc({"default.xex": default, "DA3.Main.xex": module,
+                           "$SystemUpdate/su.xex": default, "Tools/other.xex": other,
+                           "Data/a.sb": b"\0" * 10})
+        iso = self.write("recomp.iso", disc)
+        work = self.dir / "recomp_work"
+        tid = "%08X" % TITLE_ID
+
+        def tool(*args, code=0):
+            r = subprocess.run([sys.executable, str(HERE / "recomp_setup.py"), "--work",
+                                str(work)] + [str(x) for x in args],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, code, r.stderr + r.stdout)
+            return r.stdout
+
+        self.assertIn("next: extract", tool("status", code=1).replace(
+            "no executables yet: python3 tools/dai/recomp_setup.py extract", "next: extract"))
+        tool("extract", iso, "--title-id", tid.lower())
+        manifest = json.loads((work / "manifest.json").read_text())
+        self.assertEqual([(m["name"], m["image_base"], m["dll"]) for m in manifest["modules"]],
+                         [("DA3.Main.xex", "83000000", True), ("default.xex", "82000000", False)])
+        self.assertEqual((work / "xex" / "DA3.Main.xex").read_bytes(), module)
+        self.assertEqual(manifest["modules"][1]["sha1"], hashlib.sha1(default).hexdigest())
+        self.assertIn("next: config", tool("status"))
+
+        out = tool("config")
+        self.assertIn("helpers 7/8 (to resolve: __savevmx_14)", out)
+        for name, base in (("default", BASE), ("DA3.Main", main_base)):
+            text = (work / "config" / ("%s.toml" % name)).read_text()
+            want = {"savegprlr_14_address": 0x3100, "restgprlr_14_address": 0x3200,
+                    "savefpr_14_address": 0x3300, "restfpr_14_address": 0x3400,
+                    "restvmx_14_address": 0x3600, "savevmx_64_address": 0x3800,
+                    "restvmx_64_address": 0x3A00}
+            for key, rva in want.items():
+                self.assertIn("\n%s = 0x%08X\n" % (key, base + rva), text)
+            self.assertIn("# savevmx_14_address = ?  # __savevmx_14: 2 candidates, pick one: "
+                          "0x%08X, 0x%08X" % (base + 0x3500, base + 0x4400), text)
+            self.assertIn('file_path = "../xex/%s.xex"' % name, text)
+            self.assertIn('out_directory_path = "../ppc/%s"' % name, text)
+            self.assertIn('switch_table_file_path = "%s_switch_tables.toml"' % name, text)
+            self.assertIn("\nskip_lr = false\n", text)
+        self.assertIn("next: resolve helpers", tool("status"))
+
+        # Resolve by hand, as a person would; then the stand-in programs.
+        for name, base in (("default", BASE), ("DA3.Main", main_base)):
+            path = work / "config" / ("%s.toml" % name)
+            text = path.read_text().splitlines()
+            text = ["savevmx_14_address = 0x%08X" % (base + 0x3500)
+                    if l.startswith("# savevmx_14_address") else l for l in text]
+            path.write_text("\n".join(text) + "\n")
+        self.assertIn("next: analyse", tool("status"))
+        analyse = self.dir / "fake_analyse.sh"
+        analyse.write_text('#!/bin/sh\necho "# tables of $1" > "$2"\n')
+        recomp = self.dir / "fake_recomp.sh"
+        recomp.write_text('#!/bin/sh\ngrep -q "skip_lr = false" "$1" || exit 3\n'
+                          'out=$(sed -n \'s/^out_directory_path = "\\(.*\\)"/\\1/p\' "$1")\n'
+                          'echo "// $2" > "$out/ppc_recomp.0.cpp"\n')
+        for p in (analyse, recomp):
+            p.chmod(0o755)
+        tool("analyse", "--bin", analyse)
+        self.assertIn("tables of %s" % (work / "xex" / "default.xex"),
+                      (work / "config" / "default_switch_tables.toml").read_text())
+        self.assertIn("next: recompile", tool("status"))
+        tool("recompile", "--bin", recomp)
+        self.assertTrue((work / "ppc" / "DA3.Main" / "ppc_recomp.0.cpp").is_file())
+        self.assertIn("next: fix what the recompile logs report", tool("status"))
+
+        # A changed executable is refused, not configured.
+        (work / "xex" / "default.xex").write_bytes(default[:-16])
+        r = subprocess.run([sys.executable, str(HERE / "recomp_setup.py"), "--work", str(work),
+                            "config"], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("changed since extract", r.stderr)
+
+        # Overlapping modules are reported.
+        self.assertEqual(rs.check_ranges([
+            {"name": "a", "image_base": "82000000", "image_size": "20000"},
+            {"name": "b", "image_base": "82010000", "image_size": "1000"}]), ["a and b overlap"])
+
 
 class JavaCore(unittest.TestCase):
     """The assessment app's pure-Java core (assess/), on the desktop JVM, held to the

@@ -32,6 +32,7 @@ the phases; [`docs/DAI-INVENTORY.md`](docs/DAI-INVENTORY.md) sorts the inherited
 | `tools/dai/xex_info.py` | Everything an executable's headers say - identity, format, the XDK it was built with, import libraries - and with `--image`, loads it with the app's own loader and names every import. |
 | `tools/dai/import_gap.py` | Which of the executable's imports the inherited runtime implements, which are missing, by subsystem; `--compare` marks those new relative to another executable (e.g. Origins'). |
 | `tools/dai/functions.py` | How many functions an executable holds, as XenonRecomp first finds them: its `.pdata` table, and the `bl` targets outside it. |
+| `tools/dai/recomp_setup.py` | Phase 1's start: copies the game's executables off your disc into `work/dai/` (never committed), writes a XenonRecomp configuration for each with the register helpers found, and runs XenonAnalyse and XenonRecomp on them. |
 | `tools/dai/inventory.py` | Regenerates `docs/DAI-INVENTORY.md`. |
 | `tools/dai/test_dai_tools.py` | Self-test on synthetic executables and a synthetic disc, no game needed. |
 | `warden_xex.cc` | The inherited loader, now also reading LZX-compressed executables (Origins' is not LZX; many titles are). |
