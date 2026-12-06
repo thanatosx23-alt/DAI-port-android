@@ -222,6 +222,19 @@ while no translated code exists:
     the title's.
   - **`NtDuplicateObject`:** gives a second handle to the same object, and closes the
     source when asked. Pseudo-handles are refused and logged.
+- **XAM tasks, memory, overlapped results and launch data (done).** These are in
+  `warden_imports_xam_tasks.cc`, which is syntax-checked only:
+  - **`XamTaskSchedule`:** runs callback(message) on a guest thread of its own, as
+    Xenia does. The EA library's cache worker is scheduled this way. Thread creation
+    now lives in `CreateGuestThread` (`warden_threads.h`), which `ExCreateThread` shares.
+  - **`XamTaskShouldExit`** is never true; **`XamTaskCloseHandle`** closes the task's
+    thread handle.
+  - **`XamAlloc` / `XamFree`:** zeroed blocks from the kernel pool.
+  - **`XamGetOverlappedResult`:** the result an XAM call left in its overlapped
+    structure. These XAM calls complete before they return, so a call still pending is
+    reported incomplete.
+  - **`XamLoaderSetLaunchData` / `XamLoaderGetLaunchData`:** kept for the current run,
+    up to 1 KB. A relaunch ends the process here, so nothing survives it.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

@@ -32,6 +32,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <cstdio>
 #include <cstdlib>
@@ -243,17 +244,16 @@ using namespace warden;
 // ExTerminateThread; the engine's own thread pool (sub_83001C60) passes none and a
 // raw start. Both forms are run as the console runs them. Suspended creation waits
 // for NtResumeThread.
-PPC_FUNC(__imp__ExCreateThread) {
-  const uint32_t handle_pointer = ctx.r3.u32;
-  const uint32_t stack_size = ctx.r4.u32;
-  const uint32_t thread_id_pointer = ctx.r5.u32;
-  const uint32_t flags = ctx.r9.u32;
+namespace warden {
 
+uint32_t CreateGuestThread(uint32_t xapi_thread_startup, uint32_t start_address,
+                           uint32_t start_context, uint32_t stack_size, uint32_t flags,
+                           uint32_t* handle_out, uint32_t* thread_id_out) {
   auto thread = std::make_shared<GuestThread>();
   thread->thread_id = g_next_thread_id.fetch_add(4, std::memory_order_relaxed);
-  thread->xapi_thread_startup = ctx.r6.u32;
-  thread->start_address = ctx.r7.u32;
-  thread->start_context = ctx.r8.u32;
+  thread->xapi_thread_startup = xapi_thread_startup;
+  thread->start_address = start_address;
+  thread->start_context = start_context;
   thread->stack_size = stack_size;
   thread->suspend_count = (flags & kThreadInitiallySuspended) ? 1 : 0;
   thread->name = DefaultThreadName(thread->thread_id, thread->start_address);
@@ -262,8 +262,7 @@ PPC_FUNC(__imp__ExCreateThread) {
   thread->guest_block = AllocateGuestThreadBlock();
   if (!thread->guest_block) {
     XELOGE("ExCreateThread: no guest memory for the thread's kernel structures");
-    ctx.r3.u64 = 0xC000009Au;  // STATUS_INSUFFICIENT_RESOURCES
-    return;
+    return 0xC000009Au;  // STATUS_INSUFFICIENT_RESOURCES
   }
   AdoptGuestBody(thread, thread->guest_block + kThreadBlockKThread);
   const uint32_t handle = AddObject(thread);
@@ -280,22 +279,38 @@ PPC_FUNC(__imp__ExCreateThread) {
     delete argument;
     CloseObjectHandle(handle);
     XELOGE("ExCreateThread: pthread_create failed ({})", error);
-    ctx.r3.u64 = 0xC000009Au;  // STATUS_INSUFFICIENT_RESOURCES
-    return;
+    return 0xC000009Au;  // STATUS_INSUFFICIENT_RESOURCES
   }
-
-  if (handle_pointer) {
-    PPC_STORE_U32(handle_pointer,
-                  (flags & kReturnKThreadPtr) ? GuestBodyOf(thread) : handle);
+  if (handle_out) {
+    *handle_out = (flags & kReturnKThreadPtr) ? GuestBodyOf(thread) : handle;
   }
-  if (thread_id_pointer) {
-    PPC_STORE_U32(thread_id_pointer, thread->thread_id);
+  if (thread_id_out) {
+    *thread_id_out = thread->thread_id;
   }
   XELOGI("ExCreateThread(start {:08X}, context {:08X}, stack {:X}, flags {:08X}) -> "
          "handle {:08X}, thread {:X}{}",
          thread->start_address, thread->start_context, stack_size, flags, handle,
          thread->thread_id, thread->suspend_count ? ", suspended" : "");
-  ctx.r3.u64 = kStatusSuccess;
+  return kStatusSuccess;
+}
+
+}  // namespace warden
+
+PPC_FUNC(__imp__ExCreateThread) {
+  const uint32_t handle_pointer = ctx.r3.u32;
+  const uint32_t thread_id_pointer = ctx.r5.u32;
+  uint32_t handle = 0, thread_id = 0;
+  const uint32_t status = CreateGuestThread(ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r4.u32,
+                                            ctx.r9.u32, &handle, &thread_id);
+  if (status == kStatusSuccess) {
+    if (handle_pointer) {
+      PPC_STORE_U32(handle_pointer, handle);
+    }
+    if (thread_id_pointer) {
+      PPC_STORE_U32(thread_id_pointer, thread_id);
+    }
+  }
+  ctx.r3.u64 = status;
 }
 
 // void ExTerminateThread(DWORD exit_code) - does not return.

@@ -536,6 +536,7 @@ add_library(warden SHARED
     warden_imports_misc.cc
     warden_imports_timer.cc
     warden_imports_xam_info.cc
+    warden_imports_xam_tasks.cc
     warden_imports_modules.cc
     warden_modules.cc
     warden_seh.cc
