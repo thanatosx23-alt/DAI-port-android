@@ -238,6 +238,10 @@ def link(objs, program, demangle=True):
                "-Wl,--error-limit=0", "-lz", "-lpthread", "-ldl", "-lm"]
     if not demangle:
         command.append("-Wl,--no-demangle")
+    if os.environ.get("DAI_HOST_STATIC") == "1":
+        # One self-contained program (no shared libraries), to run on any x86-64
+        # Linux, such as a bare WSL image.
+        command.append("-static")
     r = subprocess.run(command, capture_output=True, text=True)
     pathlib.Path(program).with_suffix(".unlinked").unlink(missing_ok=True)
     if r.returncode == 0:
