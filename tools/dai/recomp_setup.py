@@ -44,6 +44,7 @@ Usage:
 """
 import argparse
 import concurrent.futures
+import filecmp
 import hashlib
 import json
 import os
@@ -421,16 +422,29 @@ def cmd_recompile(a):
         out = a.work / "ppc" / s
         out.mkdir(parents=True, exist_ok=True)  # XenonRecomp won't
         # A run that splits the code into fewer files leaves the old run's last files
-        # behind, and they define the same functions again: clear them first.
+        # behind, and they define the same functions again: move them aside first (a
+        # file that comes out the same gets its old time back below, so builds that
+        # go by file times do not compile it again).
+        previous = out / ".previous"
+        shutil.rmtree(previous, ignore_errors=True)
+        previous.mkdir()
         for old in out.glob("ppc_recomp.*.cpp"):
-            old.unlink()
+            old.rename(previous / old.name)
         # Each module's symbols carry its own prefix (patch_xenonrecomp.py, PLAN 12.4):
         # the four are linked into one program, and each has a _xstart, a
         # PPCFuncMappings and its own helpers. Imports (__imp__) keep their names.
         return ([a.bin, str(a.work / "config" / ("%s.toml" % s)), str(PPC_CONTEXT),
                  symbol_prefix(module["name"])],
                 "recompile_%s.log" % s)
-    return run_tool(a, "XenonRecomp", command)
+    result = run_tool(a, "XenonRecomp", command)
+    for previous in (a.work / "ppc").glob("*/.previous"):
+        for old in previous.glob("ppc_recomp.*.cpp"):
+            new = previous.parent / old.name
+            if new.is_file() and filecmp.cmp(old, new, shallow=False):
+                stat = old.stat()
+                os.utime(new, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        shutil.rmtree(previous, ignore_errors=True)
+    return result
 
 
 # ------------------------------------------------------------------ compile
