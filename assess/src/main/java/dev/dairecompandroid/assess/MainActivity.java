@@ -28,6 +28,7 @@ import android.widget.Toast;
 import dev.dairecompandroid.assess.core.Assessment;
 import dev.dairecompandroid.assess.core.Bytes;
 import dev.dairecompandroid.assess.core.Functions;
+import dev.dairecompandroid.assess.core.Handlers;
 import dev.dairecompandroid.assess.core.Report;
 import dev.dairecompandroid.assess.core.Stfs;
 import dev.dairecompandroid.assess.core.Xdvdfs;
@@ -829,6 +830,13 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
         }
         card.addView(Ui.field(this, "In .pdata", String.valueOf(f.functions), true));
         card.addView(Ui.field(this, "With exception handlers", String.valueOf(f.withHandler), true));
+        Handlers.Census h = e.handlers;
+        if (h != null && h.error == null && h.withHandler > 0) {
+            card.addView(Ui.field(this, "__C_specific_handler", h.cSpecific + " functions, "
+                    + h.scopes + " scopes (" + h.except + " __except, " + h.fin + " __finally)", true));
+            card.addView(Ui.field(this, "C++ handlers", h.cxx + " functions, " + h.tryBlocks
+                    + " try blocks; other " + h.other, true));
+        }
         card.addView(Ui.field(this, "Code they span", Bytes.size(f.functionBytes) + " of "
                 + Bytes.size(f.codeBytes) + " (" + Report.percent(f.functionBytes, f.codeBytes) + ")", false));
         card.addView(Ui.field(this, "Call targets outside them", String.valueOf(f.callTargets), true));

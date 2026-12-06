@@ -138,7 +138,7 @@ public final class Functions {
         return c;
     }
 
-    private static void sections(Census c, byte[] image) {
+    static void sections(Census c, byte[] image) {
         if (image.length < 0x40 || image[0] != 'M' || image[1] != 'Z') {
             c.error = "no PE image (no MZ header)";
             return;
@@ -168,7 +168,7 @@ public final class Functions {
         }
     }
 
-    private static boolean inCode(Census c, long base, long target) {
+    static boolean inCode(Census c, long base, long target) {
         for (Section s : c.sections) {
             if (s.code && target >= base + s.address && target < base + s.address + s.size) return true;
         }

@@ -1,19 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An original glyph: a disc under a magnifying lens, on a dark tile. -->
+<!-- An original glyph: a glowing green tear in a stormy night sky over mountain ridges, on
+     a rounded tile. Flat colours only: the assessment app compiles against API 23. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#FF101317"
-        android:pathData="M24,6h60a18,18 0 0 1 18,18v60a18,18 0 0 1 -18,18h-60a18,18 0 0 1 -18,-18v-60a18,18 0 0 1 18,-18z" />
-    <path android:fillColor="#00000000" android:strokeColor="#FF6FA8F5" android:strokeWidth="5"
-        android:pathData="M48,22a26,26 0 1 1 -0.01,0z" />
-    <path android:fillColor="#FF6FA8F5"
-        android:pathData="M48,42a6,6 0 1 1 -0.01,0z" />
-    <path android:fillColor="#00000000" android:strokeColor="#FF4FC3A1" android:strokeWidth="6"
-        android:pathData="M66,54a14,14 0 1 1 -0.01,0z" />
-    <path android:fillColor="#00000000" android:strokeColor="#FF4FC3A1" android:strokeWidth="7"
-        android:strokeLineCap="round"
-        android:pathData="M76,78l12,12" />
+    <group>
+        <!-- everything below is cut to the rounded tile -->
+        <clip-path
+            android:pathData="M24,6h60a18,18 0 0 1 18,18v60a18,18 0 0 1 -18,18h-60a18,18 0 0 1 -18,-18v-60a18,18 0 0 1 18,-18z" />
+        <!-- night sky -->
+        <path android:fillColor="#FF0C161D" android:pathData="M0,0h108v108h-108z" />
+        <!-- the tear's glow, widest first -->
+        <path android:fillColor="#FF123A30"
+            android:pathData="M60,2c-10,10 -22,24 -24,40c-1,10 4,18 10,24c4,-14 16,-22 20,-36c3,-10 0,-20 -6,-28z" />
+        <path android:fillColor="#FF1F6B48"
+            android:pathData="M59,6c-8,10 -16,22 -17,35c-1,8 2,14 6,19c3,-12 12,-19 15,-31c2,-8 0,-16 -4,-23z" />
+        <!-- storm clouds over the glow's edges -->
+        <path android:fillColor="#FF162A35"
+            android:pathData="M0,30c8,-4 14,2 22,-2c7,-4 12,2 18,4c4,1 6,6 4,9c-6,4 -14,0 -20,4c-8,5 -16,0 -24,2z" />
+        <path android:fillColor="#FF162A35"
+            android:pathData="M108,22c-8,-3 -14,3 -22,0c-6,-2 -12,3 -16,7c-3,3 -1,8 4,8c8,1 12,-4 20,-2c6,2 10,0 14,-2z" />
+        <path android:fillColor="#FF1D3644"
+            android:pathData="M0,50c10,-6 18,2 28,-2c6,-3 12,0 14,4c-6,5 -14,4 -20,6c-8,3 -14,1 -22,2z" />
+        <path android:fillColor="#FF1D3644"
+            android:pathData="M108,44c-10,-4 -18,3 -26,1c-6,-1 -10,3 -12,6c6,4 14,2 20,3c8,1 12,-1 18,-2z" />
+        <!-- the tear's bright core: a jagged split -->
+        <path android:fillColor="#FF7CEBA6"
+            android:pathData="M57,10l-5,9l3,1l-7,11l3,1l-6,12l3,0l-4,14l9,-15l-3,-1l7,-11l-3,-1l6,-10l-3,-1l3,-8z" />
+        <path android:fillColor="#FFE4FFEE"
+            android:pathData="M56,16l-3,5l2,1l-5,8l2,1l-4,9l2,0l-2,7l5,-9l-2,-1l5,-8l-2,-1l3,-6l-2,-1z" />
+        <!-- far ridge, catching the glow at its peak -->
+        <path android:fillColor="#FF17313B"
+            android:pathData="M0,78l16,-12l10,7l18,-20l12,13l10,-7l18,15l12,-6l12,9v31h-108z" />
+        <path android:fillColor="#FF2A5A4A"
+            android:pathData="M44,53l-6,7l4,-1l2,3l2,-4l3,2z" />
+        <!-- near ridge -->
+        <path android:fillColor="#FF080F13"
+            android:pathData="M0,90l20,-14l12,7l18,-12l14,9l14,-6l30,18v26h-108z" />
+        <!-- an ember on the near ridge -->
+        <path android:fillColor="#FFF2A33A" android:pathData="M50,75.5a2.2,2.2 0 1 1 -0.01,0z" />
+    </group>
 </vector>

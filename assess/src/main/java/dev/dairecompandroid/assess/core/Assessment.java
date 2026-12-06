@@ -62,6 +62,7 @@ public final class Assessment {
         public Xex.Image image;  // data dropped after analysis; imports kept
         public List<GapRow> gap = new ArrayList<GapRow>();
         public Functions.Census functions;  // null until the image has loaded
+        public Handlers.Census handlers;    // likewise: the exception handlers
 
         public int implementedCount() {
             int n = 0;
@@ -344,7 +345,13 @@ public final class Assessment {
         t.path = name.toString();
         t.headers = launcher.headers;
         t.functions = new Functions.Census();
+        t.handlers = new Handlers.Census();
         for (Executable e : parts) {
+            if (e.handlers != null && e.handlers.error == null) {
+                Handlers.add(t.handlers, e.handlers);
+            } else {
+                t.handlers.error = e.path + ": " + (e.handlers == null ? "not surveyed" : e.handlers.error);
+            }
             Functions.Census f = e.functions;
             if (f == null || f.error != null) {
                 t.functions.error = e.path + ": " + (f == null ? "not counted" : f.error);
@@ -477,6 +484,7 @@ public final class Assessment {
             Collections.sort(e.gap, BY_NAME);
             progress.update("Counting functions", from + (to - from) * 0.95f);
             e.functions = Functions.count(e.image.data, e.headers.imageBase);
+            e.handlers = Handlers.survey(e.image.data, e.headers.imageBase, e.image.imports, catalog);
             e.image.data = null;  // the image can be large; keep only what was read from it
         }
         return e;

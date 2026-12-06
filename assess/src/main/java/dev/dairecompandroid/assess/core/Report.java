@@ -66,6 +66,7 @@ public final class Report {
                 s.append("Launcher and title modules together, each import once: ")
                         .append(a.title.path).append(".\n");
                 functions(s, a.title.functions);
+                handlers(s, a.title.handlers, false);
                 gap(s, a.title, "####");
             }
             List<Assessment.Executable> system = new ArrayList<Assessment.Executable>();
@@ -174,6 +175,53 @@ public final class Report {
                 .append(Bytes.size(f.largest)).append("\n");
     }
 
+    /**
+     * The exception handlers (structured exception handling): which handler the flagged
+     * functions have, and what __C_specific_handler's scope tables ask of a dispatcher.
+     */
+    static void handlers(StringBuilder s, Handlers.Census h, boolean examples) {
+        if (h == null) return;
+        if (h.error != null) {
+            s.append("- exception handlers: not surveyed (").append(h.error).append(")\n");
+            return;
+        }
+        if (h.withHandler == 0) return;
+        s.append("- exception handlers: ");
+        boolean first = true;
+        for (Map.Entry<String, Integer> e : h.byHandler.entrySet()) {
+            s.append(first ? "" : ", ").append('`').append(e.getKey()).append("` ").append(e.getValue());
+            first = false;
+        }
+        if (h.unreadable > 0) s.append(", unreadable ").append(h.unreadable);
+        s.append("\n  - `__C_specific_handler`: ").append(h.cSpecific).append(" functions, ")
+                .append(h.scopes).append(" scopes: ").append(h.except).append(" `__except` (")
+                .append(h.constantFilters).append(" constant filters, ").append(h.filterFunctions)
+                .append(" filter functions, ").append(h.targetsInside)
+                .append(" jumping inside their function), ").append(h.fin).append(" `__finally`");
+        if (h.badTables > 0) s.append("; ").append(h.badTables).append(" tables not read as scope tables");
+        s.append("\n  - C++ (FuncInfo): ").append(h.cxx).append(" functions, ").append(h.tryBlocks)
+                .append(" try blocks; other handlers: ").append(h.other).append("\n");
+        if (!examples) return;
+        for (Handlers.Example x : h.examples) {
+            s.append("  - `").append(hex(x.function)).append("` ").append(x.handler)
+                    .append(", data `").append(hex(x.data)).append('`');
+            if (x.scopes != null) {
+                for (long[] sc : x.scopes) {
+                    s.append("; [").append(hex(sc[0])).append("-").append(hex(sc[1])).append(") ")
+                            .append(sc[3] == 0 ? "finally " : "filter ").append(hex(sc[2]))
+                            .append(sc[3] == 0 ? "" : " -> " + hex(sc[3]));
+                }
+            } else if (x.tryBlocks >= 0) {
+                s.append("; ").append(x.tryBlocks).append(" try blocks");
+            }
+            s.append("\n");
+        }
+    }
+
+    private static String hex(long v) {
+        return String.format(java.util.Locale.ROOT, "%08X", v);
+    }
+
     public static String percent(long part, long whole) {
         return whole <= 0 ? "-" : String.format(java.util.Locale.ROOT, "%.1f%%", 100.0 * part / whole);
     }
@@ -247,6 +295,7 @@ public final class Report {
         s.append("- loaded in ").append(e.loadMillis).append(" ms (").append(e.image.blocks)
                 .append(" blocks)\n");
         functions(s, e.functions);
+        handlers(s, e.handlers, true);
         if (listGap) {
             gap(s, e, "####");
         } else {

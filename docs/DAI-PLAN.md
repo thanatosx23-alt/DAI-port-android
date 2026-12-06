@@ -79,7 +79,27 @@ while no translated code exists:
   - **To confirm in Phase 2:** that the title reaches the packages through XAM content
     calls, and that it goes on when the device calls are refused. `XamContentResolve`,
     still missing, is a candidate for the first.
-- **Structured exception handling** (`__C_specific_handler`, 169 functions).
+- **Structured exception handling (`__C_specific_handler`, 169 functions): measuring
+  first.**
+  - **What the runtime does now:** it never dispatches a guest exception.
+    `RtlRaiseException` returns for the debugger's set-thread-name raise and stops the
+    guest thread for anything else (BUG-032), so `__C_specific_handler` is never reached.
+  - **What dispatch would take:** for a raised exception, walk the guest frames and find
+    each function's handler. For `__C_specific_handler`, test the scopes around the
+    faulting address and run filters. Then either run `__finally` blocks and continue at
+    an `__except` target, or go on searching. The hard part is that last step in
+    translated code: XenonRecomp has no SEH support (only `setjmp` / `longjmp`), and an
+    `__except` target is code that nothing branches to.
+  - **The survey (DAI Assess 0.5.0, `tools/dai/functions.py`, `core/Handlers.java`):**
+    for each flagged function, it reads the handler and data from the 8 bytes before it.
+    It names a handler that is an import's thunk, reads `__C_specific_handler`'s scope
+    tables, and recognises the C++ compiler's FuncInfo. It counts `__except` and
+    `__finally` scopes, constant filters against filter functions, and targets inside
+    their function. Those numbers decide between:
+    - marking each `__except` target as a function in the function map, or
+    - handling a small, mostly constant-filter set by hand.
+  - **Tests:** `test_exception_handlers`, and the same image in the Java core's
+    manifest. The two implementations agree, and boundary breakages are caught in both.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

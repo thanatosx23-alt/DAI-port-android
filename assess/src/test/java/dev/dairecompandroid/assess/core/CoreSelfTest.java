@@ -87,6 +87,11 @@ public final class CoreSelfTest {
         if (c.error != null) throw new AssertionError("functions: " + c.error);
         check("functions", c.pdataEntries + ";" + c.functions + ";" + c.withHandler + ";"
                 + c.functionBytes + ";" + c.codeBytes + ";" + c.largest + ";" + c.callTargets, f[4]);
+        if (f.length > 5) {
+            Handlers.Census hc = Handlers.survey(image.data, h.imageBase, image.imports, catalog);
+            if (hc.error != null) throw new AssertionError("handlers: " + hc.error);
+            check("handlers", Handlers.line(hc), f[5]);
+        }
     }
 
     private static void checkXexError(File dir, String[] f) throws Exception {
@@ -168,7 +173,9 @@ public final class CoreSelfTest {
             for (String need : new String[] {"Import gap:", want[1], "The game's imports",
                     "Console system update (1 executables)", "title module",
                     "same as on", "Content packages (1)", "LIVE STFS | marketplace content",
-                    "82 files", "functions: **6** in .pdata", "functions: **3** in .pdata"}) {
+                    "82 files", "functions: **6** in .pdata", "functions: **3** in .pdata",
+                    "exception handlers: `in the image` 2", "exception handlers: `in the image` 1",
+                    "`__C_specific_handler`: 0 functions"}) {
                 if (!md.contains(need)) throw new AssertionError("report lacks \"" + need + "\"");
             }
         }

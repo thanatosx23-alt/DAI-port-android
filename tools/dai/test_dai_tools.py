@@ -107,7 +107,55 @@ EXPECTED_FUNCTIONS = {"pdata_entries": 4, "functions": 3, "with_handler": 1,
                       "call_targets": 4}
 
 
-def add_pe(image):
+# Exception handlers: an image whose .pdata flags seven functions, with the records the
+# dispatcher reads (handler and data in the 8 bytes before each) and their tables, and
+# what functions.handlers and the app's core must find in it.
+HANDLER_IMPORTS = [("xboxkrnl.exe", "KeTlsAlloc", "func"),
+                   ("xboxkrnl.exe", "__C_specific_handler", "func"),
+                   ("xboxkrnl.exe", "XboxHardwareInfo", "var")]
+KETLS_THUNK, C_THUNK = BASE + SLOT_START + 8, BASE + SLOT_START + 0x18  # type 1 records
+HANDLER_FUNCTIONS = [(0x2100, 0x40, True), (0x2200, 0x20, True), (0x2300, 0x10, True),
+                     (0x2380, 0x10, True), (0x2400, 0x40, False), (0x2600, 0x10, True),
+                     (0x2700, 0x10, True), (0x2800, 0x10, True)]
+
+
+def handler_patches():
+    def be(*words):
+        return b"".join(struct.pack(">I", w) for w in words)
+    b = BASE
+    return {
+        # __C_specific_handler, two __except scopes: a constant filter, a filter function
+        0x20F8: be(C_THUNK, b + 0x10800),
+        0x10800: be(2, b + 0x2108, b + 0x2120, 1, b + 0x2130,
+                    b + 0x2110, b + 0x2118, b + 0x2400, b + 0x2138),
+        # a __finally (target 0), its handler a function
+        0x21F8: be(C_THUNK, b + 0x10840),
+        0x10840: be(1, b + 0x2204, b + 0x2210, b + 0x2400, 0),
+        # the C++ compiler's handler in the image: FuncInfo with three try blocks
+        0x22F8: be(b + 0x2400, b + 0x10880),
+        0x10880: be(0x19930522, 2, b + 0x108A0, 3, b + 0x108B0),
+        # a handler in the image with data of no known kind
+        0x2378: be(b + 0x2400, b + 0x108C0),
+        0x108C0: be(0x12345678),
+        # another import's thunk as the handler
+        0x25F8: be(KETLS_THUNK, 0),
+        # __C_specific_handler with a table that cannot be one
+        0x26F8: be(C_THUNK, b + 0x108E0),
+        0x108E0: be(0x5000),
+        # a constant filter (continue execution) jumping just past its function's end
+        0x27F8: be(C_THUNK, b + 0x10900),
+        0x10900: be(1, b + 0x2800, b + 0x2808, 0xFFFFFFFF, b + 0x2840),
+    }
+
+
+EXPECTED_HANDLERS = {"with_handler": 7,
+                     "by_handler": {"__C_specific_handler": 4, "in the image": 2, "KeTlsAlloc": 1},
+                     "c_specific": 3, "scopes": 4, "except": 3, "finally": 1,
+                     "constant_filters": 2, "filter_functions": 1, "targets_inside": 2,
+                     "bad_tables": 1, "cxx": 1, "try_blocks": 3, "other": 2, "unreadable": 0}
+
+
+def add_pe(image, functions=FUNCTIONS):
     struct.pack_into("<I", image, 0x3C, 0x80)
     image[0x80:0x84] = b"PE\0\0"
     struct.pack_into("<HH", image, 0x84, 0x01F2, 3)
@@ -124,12 +172,13 @@ def add_pe(image):
     for at, target, link in CALLS:
         struct.pack_into(">I", image, at, bl(at, target, link))
     image[0x9800:0x9840] = bytes(0x40)
-    for i, (rva, length, handler) in enumerate(FUNCTIONS):
+    assert len(functions) <= 8  # the .pdata section is 0x40 bytes
+    for i, (rva, length, handler) in enumerate(functions):
         struct.pack_into(">II", image, 0x9800 + 8 * i, BASE + rva,
                          (int(handler) << 31) | (1 << 30) | (length << 8) | 4)
 
 
-def make_image(ordinals, structured=False, recs=None):
+def make_image(ordinals, structured=False, recs=None, functions=FUNCTIONS):
     """A deterministic image with import slots: random bytes (incompressible), or
     structured, compressible data for the Huffman-coded LZX cases."""
     if structured:
@@ -137,7 +186,7 @@ def make_image(ordinals, structured=False, recs=None):
     else:
         image = bytearray(hashlib.shake_256(b"dai-selftest").digest(IMAGE_SIZE))
     image[0:2] = b"MZ"
-    add_pe(image)
+    add_pe(image, functions)
     image[0x8000:0x9000] = bytes(0x1000)  # a zero run, for the basic format's gaps
     slots = []
     for n, (i, _lib, _name, rtype) in enumerate(recs or RECORDS):
@@ -241,19 +290,25 @@ def add_exports(image, base, exports):
 
 def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None, imports=None,
               title_id=TITLE_ID, pe_name="dai_selftest.exe", base=BASE, entry=None,
-              module_flags=1, exports=None):
+              module_flags=1, exports=None, functions=FUNCTIONS, patches=None):
     """lzx: None for stored LZX blocks, or a dict of lzx_encode.encode() options
     (window_bits, block_plan, e8_filesize) for a Huffman-coded stream. imports: another
     [(library, name, kind)] than IMPORTS, with ordinals to match. base, entry,
-    module_flags (0x08: a DLL) and exports (add_exports) make the modules of a title."""
+    module_flags (0x08: a DLL) and exports (add_exports) make the modules of a title.
+    functions replaces FUNCTIONS in .pdata; patches, {rva: bytes}, are written into the
+    image last (exception handler records and their tables)."""
     recs = records(imports or IMPORTS)
-    image, slots = make_image(ordinals, structured=lzx is not None, recs=recs)
+    image, slots = make_image(ordinals, structured=lzx is not None, recs=recs,
+                              functions=functions)
     slots = [s - BASE + base for s in slots]
     entry = ENTRY - BASE + base if entry is None else entry
     export_table, export_directory = 0, None
-    if exports:
+    if exports or patches:
         image = bytearray(image)
-        export_table, export_directory = add_exports(image, base, exports)
+        if exports:
+            export_table, export_directory = add_exports(image, base, exports)
+        for rva, data in (patches or {}).items():
+            image[rva:rva + len(data)] = data
         image = bytes(image)
     window_bits = (lzx or {}).get("window_bits", 16)
 
@@ -685,6 +740,29 @@ class DaiTools(unittest.TestCase):
         self.assertIn("`NtAllocateVirtualMemory`", implemented)
 
 
+    def test_exception_handlers(self):
+        """The handlers of the functions .pdata flags (functions.handlers): which each is,
+        __C_specific_handler's scope tables, the C++ compiler's FuncInfo."""
+        by_name = {(lib, n): o for (lib, o), (n, _k) in xexlib.export_tables().items()}
+        ordinals = [by_name[(lib, n)] for lib, n, _k in HANDLER_IMPORTS]
+        blob, image = build_xex(False, 0, ordinals, imports=HANDLER_IMPORTS,
+                                functions=HANDLER_FUNCTIONS, patches=handler_patches())
+        path = self.write("handlers.xex", blob)
+        out = self.dir / "handlers.bin"
+        _fields, imports = xexlib.load_image(path, image_out=str(out))
+        self.assertIn(("xboxkrnl.exe", 0x01A5, "func", C_THUNK), imports)
+        import functions
+        names = {(lib, o): n for (lib, o), (n, _k) in xexlib.export_tables().items()}
+        got = functions.handlers(out.read_bytes(), BASE, imports, names)
+        examples = got.pop("examples")
+        self.assertEqual(got, EXPECTED_HANDLERS)
+        self.assertEqual(examples[0], {
+            "function": BASE + 0x2100, "handler": "__C_specific_handler", "data": BASE + 0x10800,
+            "scopes": [(BASE + 0x2108, BASE + 0x2120, 1, BASE + 0x2130),
+                       (BASE + 0x2110, BASE + 0x2118, BASE + 0x2400, BASE + 0x2138)]})
+        self.assertEqual(examples[2]["try_blocks"], 3)
+        self.assertEqual(len(examples), 7)
+
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under
         Content/0000000000000000/45410997/00000002/ installed into the content folder as
@@ -907,6 +985,30 @@ class JavaCore(unittest.TestCase):
                 self.assertEqual((d / "n.bin").read_bytes(), image, name)
                 manifest.append("xex\t%s.xex\t%s.bin\timports.txt\t%s"
                                 % (name, name, census))
+            # Exception handlers: functions.py is the reference for both counts.
+            import functions
+            h_ordinals = [by_name[(lib, n)] for lib, n, _k in HANDLER_IMPORTS]
+            blob, image = build_xex(False, 2, h_ordinals, imports=HANDLER_IMPORTS,
+                                    functions=HANDLER_FUNCTIONS, patches=handler_patches())
+            (d / "handlers.xex").write_bytes(blob)
+            (d / "handlers.bin").write_bytes(image)
+            (d / "handlers-imports.txt").write_text("\n".join(
+                "%s %04X %s" % (lib, h_ordinals[i], "func" if t else "var")
+                for i, lib, _n, t in records(HANDLER_IMPORTS)) + "\n")
+            fc = functions.count(image, BASE)
+            h_census = ";".join(str(fc[k]) for k in (
+                "pdata_entries", "functions", "with_handler", "function_bytes", "code_bytes",
+                "largest", "call_targets"))
+            eh = EXPECTED_HANDLERS
+            h_line = ";".join([str(eh["with_handler"])]
+                              + ["%s=%d" % kv for kv in sorted(eh["by_handler"].items())]
+                              + [str(eh[k]) for k in (
+                                  "c_specific", "scopes", "except", "finally", "constant_filters",
+                                  "filter_functions", "targets_inside", "bad_tables", "cxx",
+                                  "try_blocks", "other", "unreadable")])
+            manifest.append("xex\thandlers.xex\thandlers.bin\thandlers-imports.txt\t%s\t%s"
+                            % (h_census, h_line))
+
             blob, _ = build_xex(False, 2, ordinals, corrupt=True)
             (d / "corrupt.xex").write_bytes(blob)
             manifest.append("xex-error\tcorrupt.xex\t-\tSHA-1")
