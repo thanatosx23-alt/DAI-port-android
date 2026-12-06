@@ -161,6 +161,13 @@ holds no game code and builds it on the device from the player's disc), input, a
 console version was already demanding on the Xbox 360; treat a playable frame rate on a
 phone-class GPU as unknown until measured.
 
+## Releases
+
+The owner's decision (2026-12-06): only the completed game APK is published, as a
+download attached to a GitHub Release, never committed. Assessment builds are handed
+over directly and not released. The released APK holds no game code: as upstream's, it
+builds the game's code on the device from the player's own discs.
+
 ## What is deliberately not carried over
 
 - The companion deck (second screen), Origins' save browser, mod import (Eclipse
