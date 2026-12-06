@@ -304,9 +304,21 @@ own disc, all under `work/dai/` (git ignores it; nothing there is ever committed
 4. `status` says which step is next.
 
 Tested on a synthetic disc by `test_recomp_setup`, with stand-ins for the two programs.
-Not yet run on the real discs. XenonRecomp and XenonAnalyse are built as upstream's
-`docs/TOOLCHAIN.md` describes; whether this title needs the instructions upstream's patch
-adds (`tools/patch_xenonrecomp.py`) shows in the first recompile's log.
+XenonRecomp and XenonAnalyse are built as upstream's `docs/TOOLCHAIN.md` describes.
+
+**First run on the real discs (2026-12-06).** Every step worked on all four modules.
+Default and Engine.BuildInfo recompiled clean; DA3.Main left 2,511 instructions
+unrecognized and DA3.Splash 4,702, about 60 forms in all, mostly VMX
+([`data/dai-recompile-gaps.md`](data/dai-recompile-gaps.md)). The six helpers not
+found in the two small modules are not referenced.
+
+**Those instructions are now added** by `tools/patch_xenonrecomp.py`'s "DAI Phase 1
+instructions" group (every form in the two tables, plus the CR6 result of `vcmpgtub.`
+and `vcmpgtuh.`). `tools/dai/test_vmx_ops.py` checks each one end to end: it encodes the
+instruction, has a built XenonRecomp translate it, compiles and runs the result, and
+compares it with a big-endian PowerPC model on random and edge inputs (5,824 checks of 60
+forms pass). Still open: 55 `vpkd3d128` float16_4 packs with an unexpected pack field
+and one `rlwimi.` in DA3.Main, then `longjmp`/`setjmp` and compiling the output.
 
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 

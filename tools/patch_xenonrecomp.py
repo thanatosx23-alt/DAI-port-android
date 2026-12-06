@@ -291,6 +291,264 @@ PREFIX_EDITS_CPP = [
      '            out = ApplySymbolPrefix(out, symbolPrefix);\n'),
 ]
 
+# DAI Phase 1 (docs/DAI-PLAN.md): the instructions Dragon Age: Inquisition's modules use
+# that XenonRecomp left unrecognized at the first recompile (docs/data/dai-recompile-gaps.md),
+# added before the switch's default, and the CR6 result of vcmpgtub./vcmpgtuh. Checked
+# against a big-endian model of each instruction by tools/dai/test_vmx_ops.py.
+DAI_MARKER = "DAI Phase 1 instructions"
+
+DAI_CASES = r'''    // DAI Phase 1 instructions (tools/patch_xenonrecomp.py): the forms Dragon Age:
+    // Inquisition's code uses that XenonRecomp left unrecognized. Vectors are kept
+    // byte-reversed: the PowerPC's element i is the host's u32[3 - i], u16[7 - i],
+    // u8[15 - i], and the 128-bit big-endian value is the host's little-endian one.
+    case PPC_INST_VANDC:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_andnot_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[2]), v(insn.operands[1]));
+        break;
+
+    case PPC_INST_VNOR:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_xor_si128(simde_mm_or_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)), simde_mm_set1_epi32(-1)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        break;
+
+    case PPC_INST_VSUBUBM:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_sub_epi8(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        break;
+
+    case PPC_INST_VSUBUWM:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_sub_epi32(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        break;
+
+    case PPC_INST_VSUBUWS:
+        for (size_t i = 0; i < 4; i++)
+            println("\t{}.u32[{}] = {}.u32[{}] > {}.u32[{}] ? {}.u32[{}] - {}.u32[{}] : 0;", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VADDSBS:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_adds_epi8(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        break;
+
+    case PPC_INST_VAVGUH:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_avg_epu16(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        break;
+
+    case PPC_INST_VMAXSH:
+    case PPC_INST_VMAXUB:
+    case PPC_INST_VMAXUH:
+    case PPC_INST_VMINSH:
+    case PPC_INST_VMINSW:
+    case PPC_INST_VMINUB:
+    case PPC_INST_VMINUH:
+    {
+        const char* op =
+            insn.opcode->id == PPC_INST_VMAXSH ? "max_epi16" :
+            insn.opcode->id == PPC_INST_VMAXUB ? "max_epu8" :
+            insn.opcode->id == PPC_INST_VMAXUH ? "max_epu16" :
+            insn.opcode->id == PPC_INST_VMINSH ? "min_epi16" :
+            insn.opcode->id == PPC_INST_VMINSW ? "min_epi32" :
+            insn.opcode->id == PPC_INST_VMINUB ? "min_epu8" : "min_epu16";
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_{}(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), op, v(insn.operands[1]), v(insn.operands[2]));
+        break;
+    }
+
+    case PPC_INST_VSPLTISH:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u16, simde_mm_set1_epi16(short(0x{:X})));", v(insn.operands[0]), insn.operands[1] & 0xFFFF);
+        break;
+
+    // Per-element shifts and rotates: each element's count is the low bits of the same
+    // element of vB, so the host's order does not matter.
+    case PPC_INST_VSLH:
+        for (size_t i = 0; i < 8; i++)
+            println("\t{}.u16[{}] = uint16_t({}.u16[{}] << ({}.u16[{}] & 0xF));", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VSRH:
+        for (size_t i = 0; i < 8; i++)
+            println("\t{}.u16[{}] = uint16_t({}.u16[{}] >> ({}.u16[{}] & 0xF));", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VSRAH:
+        for (size_t i = 0; i < 8; i++)
+            println("\t{}.s16[{}] = int16_t({}.s16[{}] >> ({}.u16[{}] & 0xF));", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VSRB:
+        for (size_t i = 0; i < 16; i++)
+            println("\t{}.u8[{}] = uint8_t({}.u8[{}] >> ({}.u8[{}] & 0x7));", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VSRAB:
+        for (size_t i = 0; i < 16; i++)
+            println("\t{}.s8[{}] = int8_t({}.s8[{}] >> ({}.u8[{}] & 0x7));", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VRLH:
+        for (size_t i = 0; i < 8; i++)
+            println("\t{}.u16[{}] = uint16_t(({}.u16[{}] << ({}.u16[{}] & 0xF)) | ({}.u16[{}] >> ((16 - ({}.u16[{}] & 0xF)) & 0xF)));", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    case PPC_INST_VRLW:
+    case PPC_INST_VRLW128:
+        for (size_t i = 0; i < 4; i++)
+            println("\t{}.u32[{}] = __builtin_rotateleft32({}.u32[{}], {}.u32[{}] & 0x1F);", v(insn.operands[0]), i, v(insn.operands[1]), i, v(insn.operands[2]), i);
+        break;
+
+    // Whole-vector shifts: the count is in the PowerPC's byte 15, the host's u8[0].
+    case PPC_INST_VSL:
+        println("\t{}.u32 = {}.u8[0] & 0x7;", temp(), v(insn.operands[2]));
+        println("\t{} = {};", vTemp(), v(insn.operands[1]));
+        println("\t{}.u64[1] = ({}.u64[1] << {}.u32) | (({}.u64[0] >> 1) >> (63 - {}.u32));", v(insn.operands[0]), vTemp(), temp(), vTemp(), temp());
+        println("\t{}.u64[0] = {}.u64[0] << {}.u32;", v(insn.operands[0]), vTemp(), temp());
+        break;
+
+    case PPC_INST_VSLO:
+    case PPC_INST_VSLO128:
+        println("\t{}.u32 = ({}.u8[0] >> 3) & 0xF;", temp(), v(insn.operands[2]));
+        println("\t{} = {};", vTemp(), v(insn.operands[1]));
+        println("\tfor (uint32_t i = 0; i < 16; i++) {}.u8[i] = i >= {}.u32 ? {}.u8[i - {}.u32] : 0;", v(insn.operands[0]), temp(), vTemp(), temp());
+        break;
+
+    case PPC_INST_VSRO:
+    case PPC_INST_VSRO128:
+        println("\t{}.u32 = ({}.u8[0] >> 3) & 0xF;", temp(), v(insn.operands[2]));
+        println("\t{} = {};", vTemp(), v(insn.operands[1]));
+        println("\tfor (uint32_t i = 0; i < 16; i++) {}.u8[i] = i + {}.u32 < 16 ? {}.u8[i + {}.u32] : 0;", v(insn.operands[0]), temp(), vTemp(), temp());
+        break;
+
+    // Compares; the record forms set CR6 (all true: lt, none true: eq).
+    case PPC_INST_VCMPGTUW:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_cmpgt_epi32(simde_mm_xor_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_set1_epi32(int(0x80000000))), simde_mm_xor_si128(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_set1_epi32(int(0x80000000)))));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        if (strchr(insn.opcode->name, '.'))
+            println("\t{}.setFromMask(simde_mm_load_ps({}.f32), 0xF);", cr(6), v(insn.operands[0]));
+        break;
+
+    case PPC_INST_VCMPGTSW:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_cmpgt_epi32(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));
+        if (strchr(insn.opcode->name, '.'))
+            println("\t{}.setFromMask(simde_mm_load_ps({}.f32), 0xF);", cr(6), v(insn.operands[0]));
+        break;
+
+    case PPC_INST_VCMPGTSH:
+    case PPC_INST_VCMPEQUH:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_{}(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), insn.opcode->id == PPC_INST_VCMPGTSH ? "cmpgt_epi16" : "cmpeq_epi16", v(insn.operands[1]), v(insn.operands[2]));
+        if (strchr(insn.opcode->name, '.'))
+            println("\t{}.setFromMask(simde_mm_load_si128((simde__m128i*){}.u8), 0xFFFF);", cr(6), v(insn.operands[0]));
+        break;
+
+    // Saturating packs: the PowerPC's vA fills the host's high half, vB the low half.
+    case PPC_INST_VPKSHSS:
+    case PPC_INST_VPKSHSS128:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_packs_epi16(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[2]), v(insn.operands[1]));
+        break;
+
+    case PPC_INST_VPKSWUS:
+    case PPC_INST_VPKSWUS128:
+        println("\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_packus_epi32(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[2]), v(insn.operands[1]));
+        break;
+
+    case PPC_INST_VPKUWUS128:
+        for (size_t i = 0; i < 8; i++)
+        {
+            const auto src = v(insn.operands[i < 4 ? 2 : 1]);
+            println("\t{}.u16[{}] = {}.u32[{}] > 0xFFFF ? 0xFFFF : uint16_t({}.u32[{}]);", vTemp(), i, src, i & 3, src, i & 3);
+        }
+        println("\t{} = {};", v(insn.operands[0]), vTemp());
+        break;
+
+    case PPC_INST_VPKUHUS128:
+        for (size_t i = 0; i < 16; i++)
+        {
+            const auto src = v(insn.operands[i < 8 ? 2 : 1]);
+            println("\t{}.u8[{}] = {}.u16[{}] > 0xFF ? 0xFF : uint8_t({}.u16[{}]);", vTemp(), i, src, i & 7, src, i & 7);
+        }
+        println("\t{} = {};", v(insn.operands[0]), vTemp());
+        break;
+
+    case PPC_INST_VCTUXS:
+        printSetFlushMode(true);
+        for (size_t i = 0; i < 4; i++)
+        {
+            println("\t{}.f64 = double({}.f32[{}]) * {}.0;", temp(), v(insn.operands[1]), i, 1u << insn.operands[2]);
+            println("\t{}.u32[{}] = !({}.f64 > 0.0) ? 0 : {}.f64 >= 4294967295.0 ? 0xFFFFFFFF : uint32_t({}.f64);", v(insn.operands[0]), i, temp(), temp(), temp());
+        }
+        break;
+
+    case PPC_INST_VRFIP:
+    case PPC_INST_VRFIP128:
+        printSetFlushMode(true);
+        println("\tsimde_mm_store_ps({}.f32, simde_mm_round_ps(simde_mm_load_ps({}.f32), SIMDE_MM_FROUND_TO_POS_INF | SIMDE_MM_FROUND_NO_EXC));", v(insn.operands[0]), v(insn.operands[1]));
+        break;
+
+    // Scalar forms.
+    case PPC_INST_LDUX:
+    case PPC_INST_LHAUX:
+        println("\t{} = {}.u32 + {}.u32;", ea(), r(insn.operands[1]), r(insn.operands[2]));
+        if (insn.opcode->id == PPC_INST_LDUX)
+            println("\t{}.u64 = PPC_LOAD_U64({});", r(insn.operands[0]), ea());
+        else
+            println("\t{}.s64 = int16_t(PPC_LOAD_U16({}));", r(insn.operands[0]), ea());
+        println("\t{}.u32 = {};", r(insn.operands[1]), ea());
+        break;
+
+    case PPC_INST_MULHD:
+        println("\t{}.s64 = int64_t((__int128({}.s64) * __int128({}.s64)) >> 64);", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
+        if (strchr(insn.opcode->name, '.'))
+            println("\t{}.compare<int64_t>({}.s64, 0, {});", cr(0), r(insn.operands[0]), xer());
+        break;
+
+    case PPC_INST_MULHDU:
+        println("\t{}.u64 = uint64_t((static_cast<unsigned __int128>({}.u64) * {}.u64) >> 64);", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]));
+        if (strchr(insn.opcode->name, '.'))
+            println("\t{}.compare<int64_t>({}.s64, 0, {});", cr(0), r(insn.operands[0]), xer());
+        break;
+
+    case PPC_INST_RLDCR:
+        println("\t{}.u64 = __builtin_rotateleft64({}.u64, {}.u8 & 0x3F) & 0x{:X};", r(insn.operands[0]), r(insn.operands[1]), r(insn.operands[2]), ComputeMask(0, insn.operands[3]));
+        if (strchr(insn.opcode->name, '.'))
+            println("\t{}.compare<int64_t>({}.s64, 0, {});", cr(0), r(insn.operands[0]), xer());
+        break;
+
+    case PPC_INST_CROR:
+    case PPC_INST_CRORC:
+    case PPC_INST_CRMOVE:
+    {
+        // operands { BT, BA, BB }: CR bits, cr[n / 4]'s lt/gt/eq/so; crmove is cror
+        // with BB = BA
+        static constexpr const char* bits[] = { "lt", "gt", "eq", "so" };
+        const uint32_t bb = insn.opcode->id == PPC_INST_CRMOVE ? insn.operands[1] : insn.operands[2];
+        println("\t{}.{} = {}.{} | {}{}.{};", cr(insn.operands[0] / 4), bits[insn.operands[0] % 4],
+            cr(insn.operands[1] / 4), bits[insn.operands[1] % 4],
+            insn.opcode->id == PPC_INST_CRORC ? "!" : "", cr(bb / 4), bits[bb % 4]);
+        break;
+    }
+
+'''
+
+DAI_EDITS = [
+    ("vcmpgtub.: CR6 from the result",
+     '        println("\\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_cmpgt_epu8(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));\n'
+     '        break;\n',
+     '        println("\\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_cmpgt_epu8(simde_mm_load_si128((simde__m128i*){}.u8), simde_mm_load_si128((simde__m128i*){}.u8)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));\n'
+     '        if (strchr(insn.opcode->name, \'.\'))\n'
+     '            println("\\t{}.setFromMask(simde_mm_load_si128((simde__m128i*){}.u8), 0xFFFF);", cr(6), v(insn.operands[0]));\n'
+     '        break;\n'),
+
+    ("vcmpgtuh.: CR6 from the result",
+     '        println("\\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_cmpgt_epu16(simde_mm_load_si128((simde__m128i*){}.u16), simde_mm_load_si128((simde__m128i*){}.u16)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));\n'
+     '        break;\n',
+     '        println("\\tsimde_mm_store_si128((simde__m128i*){}.u8, simde_mm_cmpgt_epu16(simde_mm_load_si128((simde__m128i*){}.u16), simde_mm_load_si128((simde__m128i*){}.u16)));", v(insn.operands[0]), v(insn.operands[1]), v(insn.operands[2]));\n'
+     '        if (strchr(insn.opcode->name, \'.\'))\n'
+     '            println("\\t{}.setFromMask(simde_mm_load_si128((simde__m128i*){}.u8), 0xFFFF);", cr(6), v(insn.operands[0]));\n'
+     '        break;\n'),
+
+    ("the missing vector and scalar forms, before the switch's default",
+     '    default:\n'
+     '        return false;\n'
+     '    }\n',
+     DAI_CASES +
+     '    default:\n'
+     '        return false;\n'
+     '    }\n'),
+]
+
 # Each group: the file (under third_party/XenonRecomp), the marker a patched file holds,
 # the edits. Groups are applied in order, each once.
 GROUPS = [
@@ -298,6 +556,7 @@ GROUPS = [
     ("XenonRecomp/recompiler.h", PREFIX_MARKER, PREFIX_EDITS_H),
     ("XenonRecomp/main.cpp", PREFIX_MARKER, PREFIX_EDITS_MAIN),
     ("XenonRecomp/recompiler.cpp", PREFIX_MARKER, PREFIX_EDITS_CPP),
+    ("XenonRecomp/recompiler.cpp", DAI_MARKER, DAI_EDITS),
 ]
 
 
