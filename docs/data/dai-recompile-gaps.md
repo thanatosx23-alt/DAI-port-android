@@ -114,3 +114,15 @@ absent helpers of Default and Engine.BuildInfo.
 | DA3.Splash | 36 | 16.3 MB | < 1 min |
 | Default | 3 | 0.4 MB | 3 s with BuildInfo |
 | Engine.BuildInfo | 2 | 0.1 MB | |
+
+## Android compile (2026-12-06)
+
+`recomp_setup.py compile --target android` (NDK r28c, aarch64-linux-android33-clang++,
+-O2, compile only): every file of all four modules compiled, no error and no warning.
+
+| Module | Files | Objects | Wall time (12 jobs) |
+|---|---|---|---|
+| DA3.Main | 763 | 151.1 MB | 6.4 min |
+| DA3.Splash | 36 | 15.1 MB | 0.6 min |
+| Default | 3 | 0.3 MB | 6 s with BuildInfo |
+| Engine.BuildInfo | 2 | 0.1 MB | |

@@ -327,8 +327,9 @@ generated file (no linking) with clang-cl for aarch64-pc-windows-msvc against th
 winsysroot: the phone's instruction set and simde's NEON path, without the NDK.
 `--target android` does the same with the NDK's clang once it is installed. An
 interrupted run resumes. First run (2026-12-06): all 804 files of the four modules
-compiled for arm64 at -O2 with no error, in about 6 minutes. Still to do: the same with
-the NDK (`--target android`), and `longjmp`/`setjmp`.
+compiled for arm64 at -O2 with no error, in about 6 minutes, and the same with the NDK
+r28c (`--target android`): no error, about 7 minutes. Phase 1's "compiles for arm64" is
+met. Still to do in it: `longjmp`/`setjmp`.
 
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 
