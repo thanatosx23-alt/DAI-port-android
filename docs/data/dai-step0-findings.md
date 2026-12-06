@@ -30,9 +30,38 @@ Plains, the Winter Palace, Adamant, the Arbor Wilds, ...).
 the console's own content layout (title 45410997, content type 2, "marketplace
 content"): packages the console copies to its storage and mounts, as it does
 downloadable content. So the game reads data from both discs: the installed packages
-and the play disc. DAI Assess 0.3.0 reads these packages' headers and file tables; the
-inherited runtime already has an STFS reader (`warden_stfs.cc`) and mounts Origins' DLC
-packages (`warden_dlc.cc`), which is the route these would take.
+and the play disc.
+
+DAI Assess 0.3.0 read all four: read-only STFS (`PIRS`), title 45410997, named
+"Dragon Age: Inquisition - 1" to "- 4", every file table intact. Each holds a
+`package.mft` (64 B) and an `install.dat` (8 B), and the rest is Frostbite data under the
+same `Data/Xenon/` tree as the play disc:
+
+| package | files | holds |
+|---|---:|---|
+| `...00000000` | 19 | `chunks0.sb` 1.45 GiB; creatures (four bundles, 219 MiB), character creation `chargen.sb` 50.5 MiB, `chargennpc`, `baseappearances`; the only `.cat` (16 B) |
+| `...00000001` | 12 | `chunks1.sb` 1.34 GiB; `itemappearances.sb` 473 MiB (+ `_00`), `abilities.sb`, `ambientencounters.sb` |
+| `...00000002` | 6 | `chunks2.sb` 1.29 GiB; `locfacefx/en.sb` 462.2 MiB |
+| `...00000003` | 68 | 33 bundles, 1.40 GiB: the Frostback Mountains (Haven, its launch variant, the finale), the four multiplayer maps (`thematiclevels/the_*_5x0`), `propsets_02` |
+
+What this means:
+
+- **One virtual tree, two sources.** Packages and play disc both fill `Data/Xenon/`;
+  neither alone has the game. The Frostbite file system sees their union.
+- **Some files are on both.** `locfacefx/en.sb` is in package 3 and on disc 2, at the
+  same 462.2 MiB. Which copy wins when both exist is to be found (Phase 2).
+- **The game mounts the packages itself.** `StfsCreateDevice` and `StfsControlDevice`,
+  among the missing imports, are the kernel's package mount; with `IoCreateDevice`,
+  `ObCreateSymbolicLink` and the share-access calls (all missing), that is the install
+  path. The inherited runtime has a package reader (`warden_stfs.cc`, the one the app's
+  is ported from) and mounts Origins' DLC (`warden_dlc.cc`): the reading exists, the
+  kernel device calls do not.
+- **`XamSwapDisc` and `XamSwapCancel`** (missing) are the disc swap. With both discs
+  available as files there is nothing to swap: they can report the requested disc
+  present.
+- **Storage:** about 6.7 GiB of packages and 6.9 GiB of play disc. Copied to the phone
+  that is about 13.6 GiB before anything recompiled, the size the inherited app would
+  ask for if it copied rather than read in place.
 
 ## The game is four modules, not one executable
 
@@ -62,6 +91,14 @@ What this means for the plan:
   launcher calls them to load DA3.Main. In a static recompilation that means binding
   recompiled modules into one address space at their fixed bases and resolving
   `XexGetProcedureAddress` (implemented) against them.
+
+## Step 0, summarised
+
+Every question step 0 asked has an answer: identity, format (all readable), XDK
+(2.0.21256), the import gap (162), the data layout (Frostbite, split across install
+packages and play disc) and the size (four images, about 49 MiB). The surprises against
+the plan as first written: four modules where one was expected, the install disc, and
+the game mounting packages through the kernel itself.
 
 ## Import gap (launcher and modules together)
 
