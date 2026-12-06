@@ -668,6 +668,16 @@ DAI_RES_CONTEXT_EDITS = [
     ("reservation helpers", '#   error "Missing implementation for __rdtsc()"\n#endif\n\n#endif\n', '#   error "Missing implementation for __rdtsc()"\n#endif\n\n// DAI reservations: lwarx/ldarx and stwcx./stdcx. as the console runs them. Each\n// 128-byte granule has a sequence number that every successful conditional store\n// to it advances; a conditional store succeeds only if the number is the one its\n// thread saw at the reservation and the value is unchanged. An odd number means a\n// store is under way. (Plain stores do not end a reservation here, as they do on\n// the console; the title\'s lock-free code updates through conditional stores.)\n#include <atomic>\ninline std::atomic<uint64_t>* PPCReservationGranule(uint32_t ea)\n{\n    static std::atomic<uint64_t> granules[1u << 14];\n    return &granules[(ea >> 7) & ((1u << 14) - 1)];\n}\ninline thread_local uint64_t g_ppcReservation;\ninline void PPCReserve(uint32_t ea)\n{\n    g_ppcReservation = PPCReservationGranule(ea)->load(std::memory_order_acquire);\n}\ntemplate <typename T>\ninline bool PPCStoreConditional(uint8_t* base, uint32_t ea, T expected, T desired)\n{\n    std::atomic<uint64_t>* granule = PPCReservationGranule(ea);\n    uint64_t seen = g_ppcReservation;\n    g_ppcReservation = 1;  // used up, as a reservation is by any stwcx.\n    if (seen & 1)\n        return false;\n    if (!granule->compare_exchange_strong(seen, seen + 1, std::memory_order_acquire))\n        return false;\n    const bool stored = __sync_bool_compare_and_swap(reinterpret_cast<T*>(base + ea), expected, desired);\n    granule->store(stored ? seen + 2 : seen, std::memory_order_release);\n    return stored;\n}\ninline bool PPCStoreConditional32(uint8_t* base, uint32_t ea, uint32_t expected, uint32_t desired)\n{\n    return PPCStoreConditional<uint32_t>(base, ea, expected, desired);\n}\ninline bool PPCStoreConditional64(uint8_t* base, uint32_t ea, uint64_t expected, uint64_t desired)\n{\n    return PPCStoreConditional<uint64_t>(base, ea, expected, desired);\n}\n\n#endif\n'),
 ]
 
+DAI_EE_MARKER = "DAI interrupt masking"
+
+DAI_EE_EDITS = [
+    ("mtmsrd masks interrupts", '    case PPC_INST_MTMSRD:\n        if (!config.skipMsr)\n            println("\\tctx.msr = ({}.u32 & 0x8020) | (ctx.msr & ~0x8020);", r(insn.operands[0]));\n        break;\n', '    case PPC_INST_MTMSRD:\n        // DAI interrupt masking: clearing MSR[EE] keeps every other thread of the\n        // same hardware thread off the core until it is set again (PPCSetMsr).\n        if (!config.skipMsr)\n            println("\\tPPCSetMsr(ctx, base, ({}.u32 & 0x8020) | (ctx.msr & ~0x8020));", r(insn.operands[0]));\n        break;\n'),
+]
+
+DAI_EE_CONTEXT_EDITS = [
+    ("interrupt masking helpers", 'inline bool PPCStoreConditional64(uint8_t* base, uint32_t ea, uint64_t expected, uint64_t desired)\n{\n    return PPCStoreConditional<uint64_t>(base, ea, expected, desired);\n}\n', "inline bool PPCStoreConditional64(uint8_t* base, uint32_t ea, uint64_t expected, uint64_t desired)\n{\n    return PPCStoreConditional<uint64_t>(base, ea, expected, desired);\n}\n\n// DAI interrupt masking: on the console a thread that clears MSR[EE] cannot be\n// preempted, so no other thread on its hardware thread runs until it sets EE again,\n// and the title keeps per-core data that only such sections touch. Here each of the\n// six hardware threads (the PCR's current_cpu, r13 + 0x10C, set by\n// KeSetAffinityThread) has a lock that a thread holds while its EE is clear.\n#include <mutex>\ninline std::recursive_mutex& PPCCoreLock(uint32_t core)\n{\n    static std::recursive_mutex locks[6];\n    return locks[core % 6];\n}\ninline thread_local std::recursive_mutex* g_ppcHeldCoreLock;\ntemplate <typename Context>\ninline void PPCSetMsr(Context& ctx, uint8_t* base, uint64_t value)\n{\n    const bool was_enabled = (ctx.msr & 0x8000) != 0;\n    const bool enabled = (value & 0x8000) != 0;\n    if (was_enabled && !enabled && !g_ppcHeldCoreLock)\n    {\n        std::recursive_mutex& lock = PPCCoreLock(base[ctx.r13.u32 + 0x10C]);\n        lock.lock();\n        g_ppcHeldCoreLock = &lock;\n    }\n    else if (!was_enabled && enabled && g_ppcHeldCoreLock)\n    {\n        std::recursive_mutex* lock = g_ppcHeldCoreLock;\n        g_ppcHeldCoreLock = nullptr;\n        lock->unlock();\n    }\n    ctx.msr = value;\n}\n"),
+]
+
 GROUPS = [
     ("XenonRecomp/recompiler.cpp", MARKER, EDITS),
     ("XenonRecomp/recompiler.h", PREFIX_MARKER, PREFIX_EDITS_H),
@@ -682,6 +692,8 @@ GROUPS = [
     ("XenonRecomp/recompiler.cpp", DAI_SYNC_MARKER, DAI_SYNC_EDITS),
     ("XenonRecomp/recompiler.cpp", DAI_RES_MARKER, DAI_RES_EDITS),
     ("XenonUtils/ppc_context.h", DAI_RES_MARKER, DAI_RES_CONTEXT_EDITS),
+    ("XenonRecomp/recompiler.cpp", DAI_EE_MARKER, DAI_EE_EDITS),
+    ("XenonUtils/ppc_context.h", DAI_EE_MARKER, DAI_EE_CONTEXT_EDITS),
 ]
 
 
