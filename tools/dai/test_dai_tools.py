@@ -630,6 +630,24 @@ def double_slot(value):
     return struct.unpack(">Q", struct.pack(">d", value))[0]
 
 
+def build_rtl_host():
+    """tools/rtl_host.cc with the app's Rtl string routines (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "rtl_host"
+    sources = [xexlib.ROOT / "tools" / "rtl_host.cc", cpp / "warden_rtl_strings.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_rtl_strings.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
+# Where UpcaseUnicodeChar claims Unicode's simple upper case (the rest is left unchanged).
+UPCASE_RANGES = [(0x0000, 0x017F), (0x0386, 0x03CE), (0x0400, 0x04FF), (0xFF21, 0xFF5A)]
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -859,7 +877,7 @@ class DaiTools(unittest.TestCase):
         STR, WIDE, BAD, OUT = 0x8000, 0x8100, 0x8200, 0x9000
         lines = ["bytes %X %s" % (STR, b"Dragon\0".hex()),
                  "bytes %X %s" % (WIDE, "Hi!\0".encode("utf-16-be").hex()),
-                 "bytes %X %s" % (BAD, "aŁ\0".encode("utf-16-be").hex())]
+                 "bytes %X %s" % (BAD, "a\u0141\0".encode("utf-16-be").hex())]
         m32 = 0xFFFFFFFF
         cases = [
             # (format, slots, expected text or None for an error, slots used)
@@ -946,6 +964,117 @@ class DaiTools(unittest.TestCase):
             "68656c6c6f00----",  # a size_t: "-1" is no limit
             "----------------",  # an error with size 0: still nothing written
         ])
+
+    def test_rtl_strings(self):
+        """The kernel's Rtl string routines (warden_rtl_strings.cc) on guest memory:
+        counted strings, narrowing and widening, case folding (against Python's Unicode
+        tables where claimed), comparisons, XEX header fields."""
+        def be16(text):
+            return text.encode("utf-16-be")
+        W, A, S1, S2, D, U, X = 0x1000, 0x2000, 0x3000, 0x3100, 0x4000, 0x5000, 0x6000
+        script = [
+            "bytes %X %s" % (W, (be16("Caf\u00e9 \u0141\u00f3d\u017a") + b"\0\0").hex()),
+            # RtlInitUnicodeString: lengths in bytes; a null source zeroes it
+            "bytes %X %s" % (U, "ff" * 16),
+            "init %X %X" % (U, W), "dump %X 8" % U,
+            "init %X 0" % (U + 8), "dump %X 8" % (U + 8),
+            # RtlUnicodeStringToAnsiString, allocating: Latin-1, '?' beyond it
+            "u2a %X %X 1" % (A, U), "dump %X 8" % A, "dump 50000000 B",
+            # into the destination's buffer: room for all; room for 4 (+ NUL); none
+            "bytes %X %s" % (A + 8, "0000001100004000"), "u2a %X %X 0" % (A + 8, U), "dump %X 4" % (A + 8),
+            "dump 4000 11",
+            "bytes %X %s" % (A + 16, "0000000500004100"), "u2a %X %X 0" % (A + 16, U), "dump %X 4" % (A + 16),
+            "dump 4100 6",
+            "bytes %X %s" % (A + 24, "1234000000004200"), "u2a %X %X 0" % (A + 24, U), "dump %X 4" % (A + 24),
+            "dump 4200 1",
+            "bytes %X %s" % (A + 40, "000000090000430a"), "u2a %X %X 0" % (A + 40, U), "dump %X 4" % (A + 40),
+            "dump 430A A",
+            "nomem 1", "u2a %X %X 1" % (A + 32, U), "nomem 0",
+            # RtlFreeAnsiString: the buffer back, the structure zeroed; an empty one left alone
+            "free %X" % A, "dump %X 8" % A, "free %X" % A,
+            # MultiByteToUnicodeN / UnicodeToMultiByteN: the smaller length; written bytes
+            "bytes %X %s" % (S1, b"ab\xe9cd".hex()),
+            "mb2u %X 6 %X %X 5" % (D + 0x200, D + 0x300, S1), "dump %X 8" % (D + 0x200), "dump %X 4" % (D + 0x300),
+            "mb2u %X 20 0 %X 2" % (D + 0x210, S1), "dump %X 6" % (D + 0x210),
+            "u2mb %X 4 %X %X 12" % (D + 0x220, D + 0x304, W), "dump %X 5" % (D + 0x220), "dump %X 4" % (D + 0x304),
+            "u2mb %X 20 0 %X D" % (D + 0x230, W + 10), "dump %X 7" % (D + 0x230),
+            "bytes %X %s" % (D + 0x400, (be16("\u00ff\u0100")).hex()),
+            "u2mb %X 2 0 %X 4" % (D + 0x240, D + 0x400), "dump %X 2" % (D + 0x240),
+            # RtlCompareStringN
+            "bytes %X %s" % (S1, b"Hello\xe9\0".hex()), "bytes %X %s" % (S2, b"hELLO\xc9x\0".hex()),
+            "cmp %X 5 %X 5 0" % (S1, S2), "cmp %X 6 %X 6 1" % (S1, S2), "cmp %X FFFFFFFF %X FFFFFFFF 1" % (S1, S2),
+            "cmp %X 3 %X 5 1" % (S1, S2), "cmp %X 6 %X 7 0" % (S1, S1), "cmp %X 0 %X 0 0" % (S1, S2),
+            # RtlCompareMemoryUlong: whole big-endian words only
+            "bytes %X %s" % (S1 + 0x40, "deadbeef" * 3 + "deadbe00"),
+            "cmpul %X 10 DEADBEEF" % (S1 + 0x40), "cmpul %X B DEADBEEF" % (S1 + 0x40),
+            "cmpul %X 8 DEADBEEF" % (S1 + 0x40), "cmpul %X 10 EFBEADDE" % (S1 + 0x40),
+            # RtlImageXexHeaderField: value, address of value, address of data; missing
+            "bytes %X %s" % (X + 0x14, "00000003" "00010000" "82000000" "00020001" "0000A000"
+                                        "00040006" "00000100"),
+            "field %X 10000" % X, "field %X 20001" % X, "field %X 40006" % X, "field %X 30000" % X,
+            "bytes 14 %s" % ("00000001" "00010000" "0000BEEF"),  # never read: a null header
+            "field 0 10000",
+            "bytes %X %s" % (X + 0x114, "00000000"), "field %X 10000" % (X + 0x100),
+            "upper", "upcase",
+        ]
+        r = subprocess.run([str(build_rtl_host())], input="\n".join(script) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.splitlines()
+        dumps = [x.split()[1] for x in out if x.startswith("dump ")]
+        res = {}
+        for x in out:
+            name, _, value = x.partition(" ")
+            res.setdefault(name, []).append(value)
+        self.assertEqual(res["init"], ["%X" % U, "%X" % (U + 8)])
+        ansi = "Caf\u00e9 ?\u00f3d?".encode("latin-1")
+        self.assertEqual(dumps[0], "0012001400001000")              # 9 characters
+        self.assertEqual(dumps[1], "0000000000000000")
+        self.assertEqual(res["u2a"], ["0", "0", "80000005", "80000005", "80000005", "C0000017"])
+        self.assertEqual(dumps[2], "0009000a50000000")
+        self.assertEqual(dumps[3], (ansi + b"\0").hex() + "--")
+        self.assertEqual(dumps[4], "00090011")
+        self.assertEqual(dumps[5], (ansi + b"\0").hex() + "--" * 7)
+        self.assertEqual(dumps[6], "00040005")
+        self.assertEqual(dumps[7], (ansi[:4] + b"\0").hex() + "--")
+        self.assertEqual(dumps[8], "12340000")                      # no room: untouched
+        self.assertEqual(dumps[9], "--")
+        self.assertEqual(dumps[10], "00080009")                     # one short of the NUL
+        self.assertEqual(dumps[11], (ansi[:8] + b"\0").hex() + "--")
+        dumps = dumps[:10] + dumps[12:]
+        self.assertEqual(res["alloc"], ["A 50000000", "A 0"])
+        self.assertEqual(res["release"], ["50000000"])
+        self.assertEqual(dumps[10], "0000000000000000")
+        self.assertEqual(dumps[11], "0061006200e9----")             # 6 bytes: 3 characters
+        self.assertEqual(dumps[12], "00000006")
+        self.assertEqual(dumps[13], "00610062----")               # 2 source bytes
+        self.assertEqual(dumps[14], "436166e9--")                   # 4 destination bytes
+        self.assertEqual(dumps[15], "00000004")
+        self.assertEqual(dumps[16], "3ff3643f0000--")               # 13 bytes: 6 characters
+        self.assertEqual(dumps[17], "ff3f")                         # U+00FF fits; U+0100 does not
+        # case-sensitive: H - h; folded, the Latin-1 e acute too: equal; to the NUL: equal
+        # prefixes order by length; a 3-byte prefix of 5; 6 of 7 bytes; nothing
+        self.assertEqual(res["cmp"], [str(ord("H") - ord("h")), "0", "-1", "-2", "-1", "0"])
+        self.assertEqual(res["cmpul"], ["C", "8", "8", "0"])
+        self.assertEqual(res["field"], ["82000000", "%X" % (X + 0x18 + 8 + 4), "%X" % (X + 0x100), "0", "0", "0"])
+        upper = bytes.fromhex(res["upper"][0])
+        for c in range(256):
+            expect = c
+            u = chr(c).upper()
+            if len(u) == 1 and ord(u) < 256 and c != 0xB5:
+                expect = ord(u)
+            if c == 0xFF:
+                expect = ord("?")
+            self.assertEqual(upper[c], expect, hex(c))
+        table = bytes.fromhex(res["upcase"][0])
+        for c in range(0x10000):
+            got = int.from_bytes(table[2 * c:2 * c + 2], "big")
+            if any(lo <= c <= hi for lo, hi in UPCASE_RANGES):
+                u = chr(c).upper() if not 0xD800 <= c < 0xE000 else chr(c)
+                expect = ord(u) if len(u) == 1 else c
+            else:
+                expect = c
+            self.assertEqual(got, expect, hex(c))
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

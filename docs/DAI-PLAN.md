@@ -132,6 +132,21 @@ while no translated code exists:
   of 8-byte slots. The binding is syntax-checked only.
   - **Where it differs from MSVC:** `%a` follows the host's library, which trims
     trailing zeros where MSVC prints 13 hex digits.
+- **The Rtl string and compare routines (done, host-tested).** Nine were missing:
+  `RtlInitUnicodeString`, `RtlFreeAnsiString`, `RtlUnicodeStringToAnsiString`,
+  `RtlMultiByteToUnicodeN`, `RtlUnicodeToMultiByteN`, `RtlUpcaseUnicodeChar`,
+  `RtlCompareStringN`, `RtlCompareMemoryUlong` and `RtlImageXexHeaderField`.
+  `warden_rtl_strings.cc` implements them over guest memory, following Xenia's
+  behaviour, with one change: every narrowing call uses Latin-1 and turns anything
+  above U+00FF into '?'. (Xenia's `RtlUnicodeStringToAnsiString` writes UTF-8.)
+  - **Upper case** comes from a table of its own. It covers Latin-1, Latin
+    Extended-A, Greek, Cyrillic and full-width Latin, and the test checks those
+    ranges against Unicode's simple upper case.
+  - **Tests:** `test_rtl_strings` (`tools/rtl_host.cc`), with every mutation tried
+    caught. The binding (`warden_imports_rtl.cc`) is syntax-checked only.
+  - **Allocation:** the ANSI buffer that `RtlUnicodeStringToAnsiString` allocates
+    takes whole guest pages, and nothing is freed. The small-block pool for
+    `ExAllocatePool` is next and will replace this.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 

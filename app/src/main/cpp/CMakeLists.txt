@@ -531,10 +531,12 @@ add_library(warden SHARED
     warden_imports_kernel.cc
     warden_imports_devices.cc
     warden_imports_strings.cc
+    warden_imports_rtl.cc
     warden_imports_modules.cc
     warden_modules.cc
     warden_seh.cc
     warden_format.cc
+    warden_rtl_strings.cc
     warden_objects.cc
     warden_fs.cc
     warden_glyphs.cc
