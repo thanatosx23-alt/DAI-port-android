@@ -42,7 +42,9 @@ storage permission: it reads only the documents you pick). About 90 KB.
 ## Build
 
 ```bash
-# Ubuntu/Debian tools (or set ANDROID_HOME to an Android SDK)
+# preferred: the official Android SDK (platform 36, build-tools 36.1.0; d8 dexer)
+export ANDROID_HOME=/path/to/android-sdk
+# or Ubuntu/Debian's packaged tools (API 23 platform, dx dexer)
 sudo apt-get install aapt dalvik-exchange apksigner zipalign android-sdk-platform-23
 # the XenonRecomp checkout the export names come from (see the top README)
 python3 tools/dai/build_assess_apk.py      # -> build/assess/dai-assess-<version>-debug.apk
@@ -50,7 +52,9 @@ adb install -r build/assess/dai-assess-0.1.0-debug.apk
 ```
 
 Signed with the repository's committed debug key (`app/debug.keystore`), as upstream signs
-its debug builds: fine for sideloading.
+its debug builds: fine for sideloading. APK Signature Scheme v3 (all Android 13+ devices
+verify it). `targetSdkVersion` stays 34: Android 16 ignores the landscape lock of apps that
+target 36 on large screens such as the Fold's inner one.
 
 ## How it is tested
 

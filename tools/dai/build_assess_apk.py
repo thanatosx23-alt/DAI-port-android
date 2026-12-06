@@ -17,6 +17,17 @@ build-tools) when it is set, else from Ubuntu's packages:
 
   sudo apt-get install aapt dalvik-exchange apksigner zipalign android-sdk-platform-23
 
+The official SDK is preferred (newer platform, d8 instead of the retired dx):
+
+  sdkmanager "platforms;android-36" "build-tools;36.1.0"
+  ANDROID_HOME=<sdk> python3 tools/dai/build_assess_apk.py
+
+The release APK is signed with APK Signature Scheme v3 only: apksigner leaves out v1/v2
+when the minimum SDK is 28 or later, and every Android 13+ device verifies v3.
+
+targetSdk stays 34 on purpose: on Android 16, apps targeting API 36 have their
+orientation lock ignored on large screens, and this layout is landscape-only.
+
 The app compiles against API 23 and runs on Android 13+ (minSdk 33): every newer
 facility it uses (the hinge sensor, 120 Hz display modes) it reaches by constant or by
 API 23 calls. Signed with the repository's committed debug key (app/debug.keystore,
@@ -125,7 +136,7 @@ def main():
     dex_dir.mkdir()
     if t.get("d8"):
         class_files = [str(p) for p in classes.rglob("*.class")]
-        run([t["d8"], "--min-api", "26", "--release", "--lib", t["android.jar"],
+        run([t["d8"], "--min-api", "33", "--release", "--lib", t["android.jar"],
              "--output", dex_dir] + class_files)
     else:
         run([t["dx"], "--dex", "--min-sdk-version=26", "--output=%s" % (dex_dir / "classes.dex"),
@@ -138,7 +149,8 @@ def main():
     final = out / ("dai-assess-%s-debug.apk" % version_name())
     run([t["apksigner"], "sign", "--ks", KEYSTORE, "--ks-pass", "pass:android",
          "--ks-key-alias", "androiddebugkey", "--key-pass", "pass:android",
-         "--min-sdk-version", "33", "--out", final, aligned])
+         "--min-sdk-version", "33",
+         "--out", final, aligned])
     run([t["apksigner"], "verify", "--min-sdk-version", "33", final])
     for f in (unsigned, aligned):
         f.unlink()
