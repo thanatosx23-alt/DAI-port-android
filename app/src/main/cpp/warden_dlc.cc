@@ -38,8 +38,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr uint32_t kTitleId = 0x454108C0;
-// The disc this port is made for (the En/Es/It press): its title update is the one taken.
+// Origins, and its disc (the En/Es/It press): its title update is the one taken.
+constexpr uint32_t kOriginsTitleId = 0x454108C0;
 constexpr uint32_t kMediaId = 0x186A1115;
 constexpr uint32_t kContentMarketplace = 0x00000002;
 constexpr uint32_t kContentInstaller = 0x000B0000;
@@ -113,7 +113,7 @@ void TakeTitleUpdate(const Stfs::ReadAt& read_at, uint64_t size, const std::stri
 }
 
 void InstallPackage(const Stfs::ReadAt& read_at, uint64_t size, const std::string& label,
-                    const std::string& content_dir, bool in_disc,
+                    uint32_t title_id, const std::string& content_dir, bool in_disc,
                     const std::string& title_update_path, Outcome& outcome) {
   Stfs package(read_at, size);
   if (!package.Open()) {
@@ -124,16 +124,17 @@ void InstallPackage(const Stfs::ReadAt& read_at, uint64_t size, const std::strin
   }
   const std::string name =
       package.display_name().empty() ? label : Ascii(package.display_name());
-  if (package.title_id() != kTitleId) {
+  if (package.title_id() != title_id) {
     if (!in_disc) {
-      outcome.lines.push_back(name + " is not for Dragon Age: Origins.");
+      outcome.lines.push_back(name + " is not for this game.");
     }
     return;
   }
   if (package.content_type() == kContentInstaller) {
     if (!in_disc) {
       outcome.lines.push_back(name + " is a title update - the Title update row takes it.");
-    } else if (!title_update_path.empty() && package.media_id() == kMediaId) {
+    } else if (!title_update_path.empty() && title_id == kOriginsTitleId &&
+               package.media_id() == kMediaId) {
       TakeTitleUpdate(read_at, size, name, title_update_path, outcome);
     }
     return;
@@ -198,7 +199,7 @@ bool IsPackageMagic(const char* magic) {
 }  // namespace
 
 std::string Install(int fd, const std::string& content_dir,
-                    const std::string& title_update_path) {
+                    const std::string& title_update_path, uint32_t title_id) {
   struct stat st = {};
   if (fd < 0 || fstat(fd, &st) != 0) {
     if (fd >= 0) {
@@ -230,7 +231,7 @@ std::string Install(int fd, const std::string& content_dir,
   char magic[4] = {};
   if (size >= 4 && read_fd(0, magic, 4) && IsPackageMagic(magic)) {
     g_total = size;
-    InstallPackage(read_fd, size, "The package", content_dir, false, "", outcome);
+    InstallPackage(read_fd, size, "The package", title_id, content_dir, false, "", outcome);
     g_done = size;
   } else {
     // A disc image: every Live package in it (Ultimate Edition's disc 2).
@@ -273,7 +274,7 @@ std::string Install(int fd, const std::string& content_dir,
             [&read_fd, start, length](uint64_t offset, void* out, size_t count) {
               return offset + count <= length && read_fd(start + offset, out, count);
             },
-            length, package.path, content_dir, true, title_update_path, outcome);
+            length, package.path, title_id, content_dir, true, title_update_path, outcome);
         g_done = before + length;  // a package passed over counts as done too
       }
       if (outcome.lines.empty()) {

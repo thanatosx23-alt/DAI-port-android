@@ -529,6 +529,7 @@ add_library(warden SHARED
     warden_guest.cc
     warden_guest_heap.cc
     warden_imports_kernel.cc
+    warden_imports_devices.cc
     warden_imports_modules.cc
     warden_modules.cc
     warden_objects.cc

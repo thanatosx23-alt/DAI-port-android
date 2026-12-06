@@ -14,8 +14,13 @@ namespace warden::dlc {
 // copied whole to `title_update_path`, where the runtime and the launcher find a title
 // update; empty for none. Returns what happened, in words for the launch screen. Slow
 // for large packages: call it off the UI thread.
+//
+// `title_id` is the title whose packages are taken: Origins' (its downloadable content),
+// or Inquisition's (its install disc's four packages of Frostbite data, the same type 2
+// as downloadable content). Another title's packages are passed over.
 std::string Install(int fd, const std::string& content_dir,
-                    const std::string& title_update_path);
+                    const std::string& title_update_path,
+                    uint32_t title_id = 0x454108C0 /* kDragonAgeTitleId */);
 
 // The install running (or the last): bytes of packages done and in all, for the launcher's
 // progress (0 and 0 before any).

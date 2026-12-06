@@ -335,7 +335,7 @@ def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None, imports
 # ------------------------------------------------------------------ XDVDFS image
 
 def build_disc(files):
-    """A minimal XDVDFS image: files is {path: bytes}, at most one folder level."""
+    """A minimal XDVDFS image: files is {path: bytes}, folders to any depth."""
     SECTOR = 2048
     sectors = {}  # sector -> bytes
     next_sector = [34]  # after the volume descriptor at sector 32
@@ -361,17 +361,23 @@ def build_disc(files):
 
     tree = {}
     for path, data in files.items():
+        node = tree
         parts = path.split("/")
-        tree.setdefault(parts[0] if len(parts) == 2 else "", {})[parts[-1]] = data
-    root = []
-    for folder in sorted(k for k in tree if k):
-        entries = [(n, alloc(d), len(d), 0x80) for n, d in sorted(tree[folder].items())]
-        listing = directory(entries)
-        root.append((folder, alloc(listing), len(listing), 0x10))
-    for name, data in sorted(tree.get("", {}).items()):
-        root.append((name, alloc(data), len(data), 0x80))
-    root.sort(key=lambda e: e[0].lower())
-    listing = directory(root)
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = data
+
+    def write(node):
+        entries = []
+        for name in sorted(k for k, v in node.items() if isinstance(v, dict)):
+            listing = write(node[name])
+            entries.append((name, alloc(listing), len(listing), 0x10))
+        for name, data in sorted((k, v) for k, v in node.items() if not isinstance(v, dict)):
+            entries.append((name, alloc(data), len(data), 0x80))
+        entries.sort(key=lambda e: e[0].lower())
+        return directory(entries)
+
+    listing = write(tree)
     root_sector = alloc(listing)
 
     out = bytearray(next_sector[0] * SECTOR)
@@ -405,29 +411,40 @@ def stfs_hash_table(index):
 
 
 def build_stfs(files, table_blocks_at=(200, 5), total_blocks=420, content_type=2,
-               name="DAI selftest content", volume_type=0, orphan=False):
-    """A read-only (LIVE) STFS package whose file table lists `files` [(path, size)],
-    folders created as needed, over len(table_blocks_at) table blocks chained through
-    the hash tables - the first past the first level-0 group, so the offset arithmetic
-    of both levels is used. Contents are not stored: the readers here list, not read."""
+               name="DAI selftest content", volume_type=0, orphan=False, contents=None,
+               title_id=TITLE_ID, magic=b"LIVE", content_id=bytes(20)):
+    """A read-only STFS package whose file table lists `files` [(path, size)], folders
+    created as needed, over len(table_blocks_at) table blocks chained through the hash
+    tables - the first past the first level-0 group, so the offset arithmetic of both
+    levels is used. contents, {path: bytes}, stores those files' data as contiguous runs
+    from block 210 (the first crosses the level-0 boundary at 340); others hold none."""
+    contents = contents or {}
+    files = list(files) + [(path, len(data)) for path, data in contents.items()]
+    starts, block = {}, 210
+    for path, data in contents.items():
+        starts[path] = block
+        block += max(1, (len(data) + 0xFFF) // 0x1000)
+    total_blocks = max(total_blocks, block + 1)
     entries, folders = [], {"": 0xFFFF}
     for path, size in files:
         parts = path.split("/")
         for depth in range(1, len(parts)):
             folder = "/".join(parts[:depth])
             if folder not in folders:
-                entries.append((parts[depth - 1], True, folders["/".join(parts[:depth - 1])], 0))
+                entries.append((parts[depth - 1], True, folders["/".join(parts[:depth - 1])], 0, 0))
                 folders[folder] = len(entries) - 1
-        entries.append((parts[-1], False, folders["/".join(parts[:-1])], size))
+        entries.append((parts[-1], False, folders["/".join(parts[:-1])], size,
+                        starts.get(path, 300)))
     if orphan:
-        entries.append(("lost.bin", False, 0x7777, 10))
+        entries.append(("lost.bin", False, 0x7777, 10, 300))
     assert len(entries) <= 64 * len(table_blocks_at)
     size = stfs_block_offset(total_blocks) + 0x1000
     pkg = bytearray(size)
-    pkg[0:4] = b"LIVE"
+    pkg[0:4] = magic
     struct.pack_into(">IIII", pkg, 0x340, 0x971A, content_type, 0, 0)
     struct.pack_into(">I", pkg, 0x354, MEDIA_ID)
-    struct.pack_into(">I", pkg, 0x360, TITLE_ID)
+    struct.pack_into(">I", pkg, 0x360, title_id)
+    pkg[0x32C:0x32C + 20] = content_id
     vd = 0x379
     pkg[vd] = 0x24
     pkg[vd + 2] = 1  # read-only
@@ -441,13 +458,17 @@ def build_stfs(files, table_blocks_at=(200, 5), total_blocks=420, content_type=2
         at = STFS_BASE + (stfs_hash_table(block) << 12) + (block % 170) * 0x18
         struct.pack_into(">I", pkg, at + 0x14, 0x80000000 | nxt)
         off = stfs_block_offset(block)
-        for j, (ename, is_dir, parent, fsize) in enumerate(entries[64 * n:64 * (n + 1)]):
+        for j, (ename, is_dir, parent, fsize, first) in enumerate(entries[64 * n:64 * (n + 1)]):
             e = off + j * 0x40
             raw = ename.encode()
             pkg[e:e + len(raw)] = raw
             pkg[e + 40] = len(raw) | (0x80 if is_dir else 0x40)
-            pkg[e + 47:e + 50] = (300).to_bytes(3, "little")
+            pkg[e + 47:e + 50] = first.to_bytes(3, "little")
             struct.pack_into(">HI", pkg, e + 50, parent, fsize)
+    for path, data in contents.items():
+        for k in range(0, len(data), 0x1000):
+            at = stfs_block_offset(starts[path] + k // 0x1000)
+            pkg[at:at + len(data[k:k + 0x1000])] = data[k:k + 0x1000]
     return bytes(pkg)
 
 
@@ -501,6 +522,23 @@ def build_modules_host():
                        capture_output=True, text=True)
     if r.returncode:
         raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
+def build_dlc_host():
+    """tools/dlc_host.cc with the app's package installer and its readers (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "dlc_host"
+    sources = [xexlib.ROOT / "tools" / "dlc_host.cc", cpp / "warden_dlc.cc",
+               cpp / "warden_stfs.cc", cpp / "warden_xdvdfs.cc"]
+    headers = [cpp / "warden_dlc.h", cpp / "warden_stfs.h", cpp / "warden_xdvdfs.h"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + headers):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp),
+                            "-I", str(xexlib.ROOT / "tools" / "host_stubs"), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
     return exe
 
 
@@ -645,6 +683,67 @@ class DaiTools(unittest.TestCase):
         # The runtime implements NtAllocateVirtualMemory; the report must say so.
         implemented = text.split("## Implemented", 1)[1]
         self.assertIn("`NtAllocateVirtualMemory`", implemented)
+
+
+    def test_install_disc_packages(self):
+        """Inquisition's install disc (warden_dlc.cc): the packages under
+        Content/0000000000000000/45410997/00000002/ installed into the content folder as
+        the console names them, byte for byte, and nothing of another title's."""
+        dai, dao = 0x45410997, 0x454108C0
+        big = hashlib.shake_256(b"chunks0").digest(0x90000)  # crosses the level-0 boundary
+        packages = {
+            "Content/0000000000000000/45410997/00000002/00000000": dict(
+                title_id=dai, content_id=bytes([1]) * 20, name="DAI selftest - 1", magic=b"PIRS",
+                contents={"Data/Xenon/chunks0.sb": big, "package.mft": bytes(range(64)),
+                          "install.dat": b"\x01\x02\x03\x04\x05\x06\x07\x08"}),
+            "Content/0000000000000000/45410997/00000002/00000001": dict(
+                title_id=dai, content_id=bytes([2]) * 20, name="DAI selftest - 2", magic=b"PIRS",
+                contents={"Data/Xenon/chunks1.sb": b"one" * 3000,
+                          "Data/Xenon/loc/en.sb": b"two" * 100}),
+            "Content/0000000000000000/454108C0/00000002/AAAA": dict(
+                title_id=dao, content_id=bytes([3]) * 20, name="Origins selftest DLC",
+                contents={"addins/x.erf": b"dlc" * 50}),
+            "Content/0000000000000000/45410997/00000001/save": dict(
+                title_id=dai, content_id=bytes([5]) * 20, name="a save", content_type=0x00000001,
+                contents={"save.dat": b"save" * 40}),
+            "Content/0000000000000000/45410997/000B0000/update": dict(
+                title_id=dai, content_id=bytes([4]) * 20, name="an update", content_type=0x000B0000,
+                contents={"default.xexp": b"patch" * 40}),
+        }
+        disc = {path: build_stfs([], **options) for path, options in packages.items()}
+        disc["default.xex"] = hashlib.shake_256(b"launcher").digest(4096)
+        iso = self.write("install-disc.iso", build_disc(disc))
+        content = self.dir / "content-00000002"
+        exe = str(build_dlc_host())
+
+        def install(title):
+            r = subprocess.run([exe, str(iso), str(content), "%08X" % title],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+
+        out = install(dai)
+        self.assertIn("Installed DAI selftest - 1. Installed DAI selftest - 2.", out)
+        self.assertNotIn("Origins", out)
+        total = sum(len(v) for v in disc.values() if v[:4] in (b"LIVE", b"PIRS"))
+        self.assertIn("progress %d/%d" % (total, total), out)
+        one, two = "01" * 20, "02" * 20
+        for cid, options in ((one, packages["Content/0000000000000000/45410997/00000002/00000000"]),
+                             (two, packages["Content/0000000000000000/45410997/00000002/00000001"])):
+            for path, data in options["contents"].items():
+                self.assertEqual((content / cid / path).read_bytes(), data, path)
+            name = (content / (cid + ".name")).read_bytes()
+            self.assertEqual(len(name), 256)
+            self.assertEqual(name.decode("utf-16-be").rstrip("\0"), options["name"])
+        self.assertEqual(sorted(p.name for p in content.iterdir()),
+                         sorted([one, two, one + ".name", two + ".name"]))
+
+        self.assertIn("DAI selftest - 1 is installed already. DAI selftest - 2 is installed already.",
+                      install(dai))
+        out = install(dao)  # Origins' installer on the same disc: only its own package
+        self.assertIn("Installed Origins selftest DLC.", out)
+        self.assertNotIn("DAI selftest", out)
+        self.assertEqual((content / ("03" * 20) / "addins" / "x.erf").read_bytes(), b"dlc" * 50)
 
     def test_module_registry(self):
         """Inquisition's modules on the console's terms (warden_modules.cc): a launcher

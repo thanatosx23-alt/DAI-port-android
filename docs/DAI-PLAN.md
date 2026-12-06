@@ -57,8 +57,28 @@ while no translated code exists:
   - **Each DLL's translated code** fills its own table with
     `title_modules::FillTable` once Phase 1 makes it.
   - **A DLL's DllMain** that is not translated yet is logged and not called.
-- **Package mounting (next).** `StfsCreateDevice` / `StfsControlDevice` and the I/O and
-  symbolic-link calls the install path uses, over the inherited `warden_stfs.cc`.
+- **Install packages and the device calls (done; the installer host-tested).**
+  - **They are two separate things.** Step 0 read `StfsCreateDevice` as how the game
+    mounts its install packages. The only public analysis says otherwise. In xenia-canary
+    issue 48 (Ecredes/xenia-canary), titles call `StfsCreateDevice(params, 0x58)` from a
+    cache worker, to build a cache partition of their own. Next to it are a FATX
+    formatter (`IoDismountVolumeByFileHandle`), `XeKeysConsolePrivateKeySign` and
+    `XamTaskSchedule`: the set Inquisition imports. The callers include EA titles, through
+    a shared EA library. When the call fails, those titles retry once and then read from
+    disc.
+  - **The device calls** (`warden_imports_devices.cc`) answer "not supported" and log
+    their arguments. `IoCreateDevice` answers as Xenia does. There is no cache partition.
+  - **The install disc's four packages** (content type 2, as downloadable content)
+    reuse the inherited DLC installer. `warden_dlc.cc` now takes the title to install for
+    and walks the disc to `Content/0000000000000000/45410997/00000002/`. Each package is
+    extracted to the runtime's content folder under its content ID, which is where the
+    runtime's XAM content calls list it. That is about 6.7 GiB on the phone, and reading
+    the packages in place could later save that. `test_install_disc_packages`
+    (`tools/dlc_host.cc`) installs a synthetic install disc. The app's install row still
+    passes Origins' title: wiring the app for Inquisition is Phase 4's.
+  - **To confirm in Phase 2:** that the title reaches the packages through XAM content
+    calls, and that it goes on when the device calls are refused. `XamContentResolve`,
+    still missing, is a candidate for the first.
 - **Structured exception handling** (`__C_specific_handler`, 169 functions).
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)

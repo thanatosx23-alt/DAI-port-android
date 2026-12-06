@@ -31,6 +31,13 @@ constexpr uint32_t kDragonAgeTitleId = 0x454108C0;
 constexpr uint32_t kOriginsMediaId = 0x186A1115;
 constexpr uint32_t kAwakeningMediaId = 0x2E6F7560;
 
+// Dragon Age: Inquisition, World release (docs/data/dai-step0-findings.md): one title, an
+// install disc (its packages under Content\0000000000000000\45410997\00000002\) and a
+// play disc.
+constexpr uint32_t kInquisitionTitleId = 0x45410997;
+constexpr uint32_t kInquisitionInstallMediaId = 0x4955B754;
+constexpr uint32_t kInquisitionPlayMediaId = 0x4C274E0C;
+
 struct TitleInfo {
   bool valid = false;
   uint32_t title_id = 0;
