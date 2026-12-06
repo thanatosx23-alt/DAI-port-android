@@ -1166,8 +1166,22 @@ PPC_FUNC(__imp__KeSetAffinityThread) {
     ctx.r3.u64 = kStatusInvalidHandle;
     return;
   }
+  // The thread's PCR says which hardware thread it runs on (current_cpu, +0x10C), and
+  // titles index per-processor data with it: Frostbite's job system keeps per-core
+  // queues and allocators that it touches without locks, trusting that only the
+  // thread pinned to that core does. With every thread claiming core 0 they collide
+  // (heap corruption a few seconds into DA3.Main). The KTHREAD is the second part of
+  // the thread's block, after the PCR (warden_guest.cc), so the PCR is found from it.
+  const uint32_t kthread = ctx.r3.u32;
+  const uint32_t previous_cpu =
+      kthread >= warden::kThreadBlockKThread ? base[kthread - warden::kThreadBlockKThread + 0x10C] : 0;
+  if (kthread >= warden::kThreadBlockKThread) {
+    base[kthread - warden::kThreadBlockKThread + 0x10C] = uint8_t(__builtin_ctz(affinity) % 6);
+  }
+  XELOGI("KeSetAffinityThread({:08X}, {:X}): hardware thread {}", kthread, affinity,
+         __builtin_ctz(affinity) % 6);
   if (ctx.r5.u32) {
-    PPC_STORE_U32(ctx.r5.u32, 1);  // "was on hardware thread 0"
+    PPC_STORE_U32(ctx.r5.u32, 1u << previous_cpu);
   }
   ctx.r3.u64 = kStatusSuccess;
 }
