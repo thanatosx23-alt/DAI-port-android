@@ -51,7 +51,6 @@ EXCLUDE = {
     "jni_bridge.cc",              # the Java side
     "warden_runtime.cc",          # the phone's boot: dai_host_main.cc repeats it
     "warden_app_context.cc", "warden_window.cc",
-    "warden_audio.cc",            # AAudio
     "warden_gpu.cc", "warden_fsr3.cc", "warden_upscale.cc", "warden_lsfg.cc",
     "warden_frame_generation.cc", "warden_vulkan_loader.cc",
     "warden_game_library.cc",     # dlopen of libdaogame.so: dai_host_game.cc instead

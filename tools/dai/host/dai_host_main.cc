@@ -4,7 +4,11 @@
 // the executable's image, its TLS, the title's modules and their call tables - then runs
 // default.xex's entry point on a thread and reports what it reached.
 //
-//   dai_host <game folder> [--seconds N] [--files DIR]
+//   dai_host <game folder> [--seconds N] [--files DIR] [--press BUTTON@SECONDS ...]
+//
+// --press attaches a virtual controller in slot 0 and holds BUTTON (a, b, x, y, start,
+// back, up, down, left, right) for a quarter of a second, SECONDS after the entry point
+// starts: the splash's "press start" screen waits for one.
 //
 // <game folder> holds default.xex and the DLLs beside it (work/dai/xex, which git
 // ignores). The log goes to stderr; the imports the title reaches that nobody has
@@ -20,11 +24,16 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
+
+#include <android/keycodes.h>
 
 #include "warden_boot.h"
 #include "warden_fs.h"
 #include "warden_game_library.h"
 #include "warden_guest.h"
+#include "warden_input.h"
 #include "warden_suspend.h"
 #include "warden_title_modules.h"
 #include "xenia/base/logging.h"
@@ -83,8 +92,31 @@ int Finish(int code) {
 }
 
 int Usage() {
-  fprintf(stderr, "usage: dai_host <game folder> [--seconds N] [--files DIR]\n");
+  fprintf(stderr,
+          "usage: dai_host <game folder> [--seconds N] [--files DIR] [--press BUTTON@SECONDS]\n");
   return 2;
+}
+
+// BUTTON@SECONDS -> (Android key code, milliseconds), or key code 0 if not understood.
+std::pair<int32_t, int> ParsePress(const std::string& text) {
+  static const std::pair<const char*, int32_t> kNames[] = {
+      {"a", AKEYCODE_BUTTON_A},         {"b", AKEYCODE_BUTTON_B},
+      {"x", AKEYCODE_BUTTON_X},         {"y", AKEYCODE_BUTTON_Y},
+      {"start", AKEYCODE_BUTTON_START}, {"back", AKEYCODE_BUTTON_SELECT},
+      {"up", AKEYCODE_DPAD_UP},         {"down", AKEYCODE_DPAD_DOWN},
+      {"left", AKEYCODE_DPAD_LEFT},     {"right", AKEYCODE_DPAD_RIGHT},
+  };
+  const size_t at = text.find('@');
+  if (at == std::string::npos) {
+    return {0, 0};
+  }
+  const std::string name = text.substr(0, at);
+  for (const auto& entry : kNames) {
+    if (name == entry.first) {
+      return {entry.second, int(atof(text.c_str() + at + 1) * 1000.0)};
+    }
+  }
+  return {0, 0};
 }
 
 }  // namespace
@@ -93,11 +125,18 @@ int main(int argc, char** argv) {
   std::string game_dir;
   std::string files_dir = "/tmp/dai-host-files";
   int seconds = 20;
+  std::vector<std::pair<int32_t, int>> presses;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--seconds") && i + 1 < argc) {
       seconds = atoi(argv[++i]);
     } else if (!strcmp(argv[i], "--files") && i + 1 < argc) {
       files_dir = argv[++i];
+    } else if (!strcmp(argv[i], "--press") && i + 1 < argc) {
+      const auto press = ParsePress(argv[++i]);
+      if (!press.first) {
+        return Usage();
+      }
+      presses.push_back(press);
     } else if (argv[i][0] == '-') {
       return Usage();
     } else {
@@ -168,6 +207,21 @@ int main(int argc, char** argv) {
     warden::CallEntryPoint(entry, *guest);
     g_entry_returned = true;
   }).detach();
+
+  if (!presses.empty()) {
+    warden::Input::Get().PadAttached(0, 1, 0x045E, 0x028E, "dai_host virtual pad", "virtual",
+                                     true, true);
+    const auto start = std::chrono::steady_clock::now();
+    std::thread([presses, start]() {
+      for (const auto& press : presses) {
+        std::this_thread::sleep_until(start + std::chrono::milliseconds(press.second));
+        HOST_LOG("host: pad 0 presses key {} at {:.2f} s", press.first, press.second / 1000.0);
+        warden::Input::Get().PadKey(0, press.first, true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        warden::Input::Get().PadKey(0, press.first, false);
+      }
+    }).detach();
+  }
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
   while (!g_entry_returned && std::chrono::steady_clock::now() < deadline) {

@@ -45,9 +45,35 @@ class NullCommandProcessor : public xe::gpu::CommandProcessor {
     return true;
   }
   bool IssueCopy() override { return true; }
+  // A WAIT_REG_MEM that does not match at once sleeps here; its five words were just
+  // read, so they sit before the reader. Each new wait (info, address, reference) is
+  // logged once, to say what the stream waits on.
+  void PrepareForWait() override {
+    CommandProcessor::PrepareForWait();
+    const uint8_t* end = reinterpret_cast<const uint8_t*>(reader_.read_ptr());
+    if (end - reader_.buffer() < 20) {
+      return;
+    }
+    uint32_t w[5];
+    for (int i = 0; i < 5; ++i) {
+      w[i] = xe::load_and_swap<uint32_t>(end - 20 + 4 * i);
+    }
+    const uint64_t key = (uint64_t(w[1]) << 32) ^ w[2] ^ (uint64_t(w[0]) << 56);
+    std::lock_guard<std::mutex> lock(wait_mutex_);
+    if (waits_logged_ < 32 && key != last_wait_) {
+      last_wait_ = key;
+      ++waits_logged_;
+      XELOGI("host GPU: WAIT_REG_MEM waits: info {:08X} {} {:08X} ref {:08X} mask {:08X} "
+             "interval {:X}", w[0], (w[0] & 0x10) ? "memory" : "register", w[1], w[2], w[3],
+             w[4]);
+    }
+  }
 
  private:
   std::atomic<uint32_t> swaps_{0};
+  std::mutex wait_mutex_;
+  uint64_t last_wait_ = 0;
+  uint32_t waits_logged_ = 0;
   std::atomic<uint32_t> draws_{0};
 };
 
