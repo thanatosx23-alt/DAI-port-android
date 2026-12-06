@@ -119,6 +119,24 @@ def _vmx64_rest_ok(image, off):
     return True
 
 
+def code_kinds(image):
+    """(floating-point words, vector words) in the code sections, by primary opcode:
+    48-55, 59, 63 floating point; 4-6 VMX and VMX128. A module with none needs neither
+    the fpr nor the vmx helpers, and has none."""
+    fp = vmx = 0
+    for _n, rva, size, is_code in sections(image):
+        if not is_code:
+            continue
+        end = min(rva + size, len(image)) & ~3
+        for (word,) in struct.iter_unpack(">I", image[rva:end]):
+            op = word >> 26
+            if 48 <= op <= 55 or op in (59, 63):
+                fp += 1
+            elif 4 <= op <= 6:
+                vmx += 1
+    return fp, vmx
+
+
 def find_helpers(image, base):
     """{toml key: [addresses]} for every helper; more than one address is ambiguous."""
     found = {key: [] for key, _n, _w in HELPERS}
@@ -226,7 +244,7 @@ def stem(name):
     return name[:-4] if name.lower().endswith(".xex") else name
 
 
-def toml_for(module, helpers, config_dir, xex_path, out_dir):
+def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1)):
     rel = lambda p: os.path.relpath(p, config_dir).replace(os.sep, "/")  # noqa: E731
     lines = [
         "# %s: a starting configuration made by tools/dai/recomp_setup.py config." % module["name"],
@@ -252,6 +270,9 @@ def toml_for(module, helpers, config_dir, xex_path, out_dir):
         elif addrs:
             lines.append("# %s = ?  # %s: %d candidates, pick one: %s"
                          % (key, name, len(addrs), ", ".join("0x%08X" % x for x in addrs)))
+        elif ("fpr" in key and kinds[0] == 0) or ("vmx" in key and kinds[1] == 0):
+            lines.append("# %s: absent - the module has no %s code" % (
+                key, "floating-point" if "fpr" in key else "vector"))
         else:
             lines.append("# %s = ?  # %s: not found" % (key, name))
     lines += [
@@ -283,10 +304,13 @@ def cmd_config(a):
             image = image_path.read_bytes()
         base = int(fields["base"], 16)
         helpers = find_helpers(image, base)
+        kinds = code_kinds(image)
         out_dir = a.work / "ppc" / stem(module["name"])
         path = config_dir / ("%s.toml" % stem(module["name"]))
-        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir))
-        unresolved = [n for k, n, _w in HELPERS if len(helpers[k]) != 1]
+        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir, kinds))
+        unresolved = [n for k, n, _w in HELPERS if len(helpers[k]) != 1
+                      and not ("fpr" in k and kinds[0] == 0)
+                      and not ("vmx" in k and kinds[1] == 0)]
         missing_total += len(unresolved)
         print("  %-22s helpers %d/%d%s -> %s"
               % (module["name"], len(HELPERS) - len(unresolved), len(HELPERS),
@@ -326,11 +350,20 @@ def cmd_analyse(a):
     return run_tool(a, "XenonAnalyse", command)
 
 
+def symbol_prefix(name):
+    """DA3.Main.xex -> DA3_Main: the module's symbol prefix in the generated code."""
+    return "".join(c if c.isalnum() else "_" for c in stem(name))
+
+
 def cmd_recompile(a):
     def command(module):
         s = stem(module["name"])
         (a.work / "ppc" / s).mkdir(parents=True, exist_ok=True)  # XenonRecomp won't
-        return ([a.bin, str(a.work / "config" / ("%s.toml" % s)), str(PPC_CONTEXT)],
+        # Each module's symbols carry its own prefix (patch_xenonrecomp.py, PLAN 12.4):
+        # the four are linked into one program, and each has a _xstart, a
+        # PPCFuncMappings and its own helpers. Imports (__imp__) keep their names.
+        return ([a.bin, str(a.work / "config" / ("%s.toml" % s)), str(PPC_CONTEXT),
+                 symbol_prefix(module["name"])],
                 "recompile_%s.log" % s)
     return run_tool(a, "XenonRecomp", command)
 
