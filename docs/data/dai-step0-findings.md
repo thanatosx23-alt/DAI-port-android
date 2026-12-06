@@ -94,9 +94,9 @@ What this means for the plan:
 
 ## Step 0, summarised
 
-Every question step 0 asked has an answer: identity, format (all readable), XDK
-(2.0.21256), the import gap (162), the data layout (Frostbite, split across install
-packages and play disc) and the size (four images, about 49 MiB). The surprises against
+Answered: identity, format (all readable), XDK (2.0.21256), the import gap (162), the
+data layout (Frostbite, split across install packages and play disc) and the image size
+(four images, about 49 MiB). Still open: the function count, which sizes Phase 1. The surprises against
 the plan as first written: four modules where one was expected, the install disc, and
 the game mounting packages through the kernel itself.
 

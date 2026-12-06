@@ -2,7 +2,7 @@
 
 Where this fork stands and what each phase would take.
 
-## Step 0 - assessment (done)
+## Step 0 - assessment (all but the function count)
 
 **First results:** [`docs/data/dai-step0-findings.md`](data/dai-step0-findings.md). Both
 discs read; the loader reads every executable. The game is a launcher plus three modules
