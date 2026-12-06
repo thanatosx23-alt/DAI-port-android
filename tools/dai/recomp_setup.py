@@ -155,6 +155,54 @@ def find_helpers(image, base):
     return found
 
 
+def _function_start(image, at, lo, limit=40):
+    """The start of the function holding offset `at`: the word after the nearest blr
+    (or zero padding) before it, at most `limit` words back."""
+    o = at
+    for _ in range(limit):
+        if o - 4 < lo:
+            return o
+        (prev,) = struct.unpack_from(">I", image, o - 4)
+        if prev in (0x4E800020, 0):
+            return o
+        o -= 4
+    return None
+
+
+def find_jumps(image, base):
+    """{"setjmp_address": [..], "longjmp_address": [..]}: the C runtime's, found by the
+    run that saves (setjmp: stfd f14..f20 at 0..48 off r3) or restores (longjmp: lfd
+    f14..f20 at 0..48 off one register, and later ld r1 off it) the non-volatile
+    floating-point registers; each address is the start of the function holding it."""
+    found = {"setjmp_address": [], "longjmp_address": []}
+    code = [(rva, min(rva + size, len(image))) for _n, rva, size, is_code in sections(image)
+            if is_code]
+    for lo, hi in code:
+        for at in range(lo, hi - 28, 4):
+            (word,) = struct.unpack_from(">I", image, at)
+            op = word >> 26
+            if op not in (50, 54) or (word >> 21) & 31 != 14 or word & 0xFFFF:
+                continue  # lfd/stfd f14,0(rX)
+            ra = (word >> 16) & 31
+            run = struct.unpack_from(">7I", image, at)
+            if any(run[k] != (op << 26 | (14 + k) << 21 | ra << 16 | 8 * k) for k in range(7)):
+                continue
+            if op == 54:
+                if ra != 3:
+                    continue
+                key = "setjmp_address"
+            else:
+                ld_r1 = 58 << 26 | 1 << 21 | ra << 16  # ld r1,d(rX), d a multiple of 4
+                tail = image[at:min(at + 0x400, hi)]
+                if not any(w & 0xFFFF0003 == ld_r1 for (w,) in struct.iter_unpack(">I", tail[:len(tail) & ~3])):
+                    continue
+                key = "longjmp_address"
+            start = _function_start(image, at, lo)
+            if start is not None and base + start not in found[key]:
+                found[key].append(base + start)
+    return found
+
+
 # ------------------------------------------------------------------ extract
 
 def sha1(data):
@@ -244,7 +292,8 @@ def stem(name):
     return name[:-4] if name.lower().endswith(".xex") else name
 
 
-def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1)):
+def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1), jumps=None):
+    jumps = jumps or {}
     rel = lambda p: os.path.relpath(p, config_dir).replace(os.sep, "/")  # noqa: E731
     lines = [
         "# %s: a starting configuration made by tools/dai/recomp_setup.py config." % module["name"],
@@ -275,10 +324,17 @@ def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1)):
                 key, "floating-point" if "fpr" in key else "vector"))
         else:
             lines.append("# %s = ?  # %s: not found" % (key, name))
+    lines += ["", "# The C runtime's setjmp and longjmp (find_jumps): XenonRecomp makes calls to them"
+              "", "# host setjmp/longjmp on a jmp_buf in guest memory."]
+    for key in ("setjmp_address", "longjmp_address"):
+        addrs = jumps.get(key, [])
+        if len(addrs) == 1:
+            lines.append("%s = 0x%08X" % (key, addrs[0]))
+        elif addrs:
+            lines.append("# %s = ?  # %d candidates: %s" % (key, len(addrs), ", ".join("0x%08X" % x for x in addrs)))
+        else:
+            lines.append("# %s: none - the module has no %s" % (key, key.split("_")[0]))
     lines += [
-        "",
-        "# longjmp_address / setjmp_address: not found automatically (look for the caller",
-        "# of RtlUnwind; setjmp usually follows it). Leave out if the module has neither.",
         "",
         "invalid_instructions = [",
         "    { data = 0x00000000, size = 4 }, # padding",
@@ -305,17 +361,21 @@ def cmd_config(a):
         base = int(fields["base"], 16)
         helpers = find_helpers(image, base)
         kinds = code_kinds(image)
+        jumps = find_jumps(image, base)
         out_dir = a.work / "ppc" / stem(module["name"])
         path = config_dir / ("%s.toml" % stem(module["name"]))
-        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir, kinds))
+        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir, kinds, jumps))
         unresolved = [n for k, n, _w in HELPERS if len(helpers[k]) != 1
                       and not ("fpr" in k and kinds[0] == 0)
                       and not ("vmx" in k and kinds[1] == 0)]
         missing_total += len(unresolved)
-        print("  %-22s helpers %d/%d%s -> %s"
+        jmp = "/".join("%s %s" % (k.split("_")[0], "0x%08X" % v[0] if len(v) == 1 else
+                                  ("%d candidates" % len(v) if v else "none"))
+                       for k, v in sorted(jumps.items(), reverse=True))
+        print("  %-22s helpers %d/%d%s, %s -> %s"
               % (module["name"], len(HELPERS) - len(unresolved), len(HELPERS),
                  " (to resolve: %s)" % ", ".join(unresolved) if unresolved else "",
-                 rel_to_root(path)))
+                 jmp, rel_to_root(path)))
     return 0
 
 

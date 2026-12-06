@@ -47,6 +47,7 @@ extern PPCFuncMapping PPCFuncMappings_Engine_BuildInfo[] __attribute__((weak));
   } while (0)
 
 extern "C" void dai_host_dump();
+bool DaiHostGpuStart(xe::Memory& memory);  // dai_host_gpu.cc
 
 namespace {
 
@@ -157,6 +158,10 @@ int main(int argc, char** argv) {
     return Finish(1);
   }
   warden::GuestStarting();
+  // As Runtime::BootGuest: the GPU before the title (here one that draws nothing).
+  if (!DaiHostGpuStart(*memory)) {
+    return Finish(1);
+  }
   const uint32_t entry = boot.entry_point;
   xe::Memory* guest = memory.get();
   std::thread([entry, guest]() {
