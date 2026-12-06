@@ -28,6 +28,7 @@ import argparse
 import concurrent.futures
 import os
 import struct
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -112,6 +113,11 @@ def shader_tools():
             tools = (d / f"glslc{ext}", d / f"spirv-opt{ext}", d / f"spirv-dis{ext}")
             if all(t.is_file() for t in tools):
                 return tools
+    # No NDK (a Linux host, DAI Phase 2): the same tools from PATH, e.g. Ubuntu's glslc
+    # and spirv-tools packages.
+    found = [shutil.which(n) for n in ("glslc", "spirv-opt", "spirv-dis")]
+    if all(found):
+        return tuple(Path(f) for f in found)
     return None
 
 
