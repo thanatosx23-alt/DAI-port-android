@@ -76,3 +76,14 @@ One run of undecodable words, 8B014740 to 8B014768 (data, as the "EVH" words
 `tools/patch_xenonrecomp.py`'s "DAI Phase 1 instructions" group adds every mnemonic in
 the two tables above, and the CR6 result of the record forms of `vcmpgtub.` and
 `vcmpgtuh.`. The `vpkd3d128` float16_4 and `rlwimi.` warnings are still open.
+
+## After the group (second recompile, 2026-12-06)
+
+All four modules recompiled with no unrecognized instruction left.
+
+| Module | .cpp | Size | Unrecognized | RC-bit warnings | float16_4 warnings |
+|---|---|---|---|---|---|
+| DA3.Main | 763 | ~431 MB | 0 (was 2,511) | 1 (`rlwimi.` at 848361B0) | 55 |
+| DA3.Splash | 36 | ~68 MB | 0 (was 4,702) | 0 (was 36) | 0 |
+| Default | 3 | ~1.1 MB | 0 | 0 | 0 |
+| Engine.BuildInfo | 2 | ~0.4 MB | 0 | 0 | 0 |
