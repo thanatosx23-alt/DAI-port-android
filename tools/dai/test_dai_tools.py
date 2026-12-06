@@ -611,6 +611,25 @@ def build_seh_host():
     return exe
 
 
+def build_format_host():
+    """tools/format_host.cc with the app's printf formatting (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "format_host"
+    sources = [xexlib.ROOT / "tools" / "format_host.cc", cpp / "warden_format.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_format.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
+def double_slot(value):
+    """A double as the console passes it: its 64-bit pattern in a slot."""
+    return struct.unpack(">Q", struct.pack(">d", value))[0]
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -832,6 +851,101 @@ class DaiTools(unittest.TestCase):
         self.assertIn("  frame pc %08X sp %08X function 00000000\n" % (b + 0x2840, s2), out)
         self.assertIn("1 frames; not caught: the stack's back chain ends\n"
                       "  frame pc %08X sp %08X function %08X\n" % (b + 0x2808, s2, b + 0x2800), out)
+
+    def test_guest_format(self):
+        """The kernel's sprintf family (warden_format.cc): MSVC's format language over
+        64-bit argument slots and guest memory, numbers checked against Python's (C's)
+        printf; the sprintf / _snprintf result and NUL conventions."""
+        STR, WIDE, BAD, OUT = 0x8000, 0x8100, 0x8200, 0x9000
+        lines = ["bytes %X %s" % (STR, b"Dragon\0".hex()),
+                 "bytes %X %s" % (WIDE, "Hi!\0".encode("utf-16-be").hex()),
+                 "bytes %X %s" % (BAD, "aŁ\0".encode("utf-16-be").hex())]
+        m32 = 0xFFFFFFFF
+        cases = [
+            # (format, slots, expected text or None for an error, slots used)
+            ("%d", [m32], "-1", 1),
+            ("%i|%u", [0xFFFFFFFE, m32], "-2|4294967295", 2),
+            ("%u", [0x100000005], "5", 1),
+            ("%5d|%-5d|%05d|%+d|% d", [42] * 5, "%5d|%-5d|%05d|%+d|% d" % ((42,) * 5), 5),
+            ("%I64d|%lld|%I64x", [2**64 - 1, 2**32, 2**40], "-1|4294967296|10000000000", 3),
+            ("%I32x|%lx", [0x10000000A, 0x10000000B], "a|b", 2),
+            ("%hd|%hu|%hx", [0x18000, 0x1FFFF, 0x12345], "-32768|65535|2345", 3),
+            ("%#x %#o %X %o", [255, 8, 0xABC, 8], "0xff 010 ABC 10", 4),  # C's %#o, not Python's 0o
+            ("[%*d][%-*d][%*d]", [6, 7, 6, 7, (-6) & m32, 7], "[%6d][%-6d][%-6d]" % (7, 7, 7), 6),
+            ("%.*f|%.*f", [2, double_slot(3.14159), (-1) & m32, double_slot(3.14159)],
+             "%.2f|%f" % (3.14159, 3.14159), 4),
+            ("%*.*e", [12, 3, double_slot(-1234.5)], "%12.3e" % -1234.5, 3),
+            ("%e|%E|%f|%g|%G|%10.4f|%-10.2f|%+.1f",
+             [double_slot(x) for x in (1e-5, 6.02e23, 2.5, 1e-5, 1e20, 3.14159, 2.0, 0.25)],
+             "%e|%E|%f|%g|%G|%10.4f|%-10.2f|%+.1f" % (1e-5, 6.02e23, 2.5, 1e-5, 1e20, 3.14159, 2.0, 0.25), 8),
+            ("%p|%10p|%-10p|", [0x1234, 0xBEEF, 0x82000000], "00001234|  0000BEEF|82000000  |", 3),
+            ("%s|%.3s|%-8s|%8s|", [STR] * 4, "Dragon|Dra|Dragon  |  Dragon|", 4),
+            ("%s|%.2s|%hs", [0, 0, STR], "(null)|(n|Dragon", 3),
+            ("%S|%ls|%ws|%-4.2S|", [WIDE] * 4, "Hi!|Hi!|Hi!|Hi  |", 4),
+            ("ok %S", [BAD], None, 1),
+            ("%.1S", [BAD], "a", 1),
+            ("%c%c|%C|%hC|%3c|%-3c|", [0x41, 0x142, 0x42, 0x143, 0x44, 0x45], "AB|B|C|  D|E  |", 6),
+            ("%lc", [0x100], None, 1),
+            ("%wc%C", [0x46, 0x47], "FG", 2),
+            ("%wc", [0x141], None, 1),
+            ("%n%hn", [0, 0], "", 2),  # a null pointer: nothing written
+            ("100%% %y%", [], "100% y", 0),
+            ("abc%n.%hn!", [OUT, OUT + 8], "abc.!", 2),
+        ]
+        for i, (fmt, slots, _e, _u) in enumerate(cases):
+            at = 0x1000 + 0x100 * i
+            lines.append("bytes %X %s" % (at, fmt.encode("latin-1").hex() + "00"))
+            lines.append("format %X %s" % (at, " ".join("%X" % s for s in slots)))
+        lines.append("dump %X C" % OUT)  # counts are hex
+        lines.append("dump 0 4")
+        # the kernel's results: sprintf, then _snprintf at sizes around the text's length
+        hello = 0x3000
+        lines.append("bytes %X %s" % (hello, b"hello\0".hex()))
+        lines.append("bytes %X %s" % (hello + 0x10, b"x%Sy\0".hex()))
+        buffers = []
+        for n, (size, fmt) in enumerate([(None, hello), (10, hello), (6, hello), (5, hello), (3, hello),
+                                         (0, hello), (8, hello + 0x10), (None, hello + 0x10),
+                                         (0, hello + 5), (-1, hello), (0, hello + 0x10)]):
+            buf = 0xA000 + 0x40 * n
+            buffers.append(buf)
+            if size is None:
+                lines.append("sprintf %X %X %X" % (buf, fmt, BAD))
+            else:
+                lines.append("snprintf %X %X %X %X" % (buf, size & m32, fmt, BAD))
+            lines.append("dump %X 8" % buf)
+        r = subprocess.run([str(build_format_host())], input="\n".join(lines) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.splitlines()
+        formats = [x for x in out if x.startswith("count ")]
+        self.assertEqual(len(formats), len(cases), r.stdout)
+        for line, (fmt, slots, expected, used) in zip(formats, cases):
+            words = line.split()
+            count, text, got_used = int(words[1]), bytes.fromhex(words[3] if len(words) > 5 else ""), int(words[-1])
+            if expected is None:
+                self.assertEqual(count, -1, (fmt, line))
+            else:
+                self.assertEqual((count, text.decode("latin-1")), (len(expected), expected), fmt)
+            self.assertEqual(got_used, used, fmt)
+        dumps = [x.split()[1] for x in out if x.startswith("dump ")]
+        # %n: a 32-bit big-endian count at OUT; %hn: 16 bits at OUT + 8
+        self.assertEqual(dumps[0], "00000003--------0004----")
+        self.assertEqual(dumps[1], "--------")
+        results = [int(x.split()[1]) for x in out if x.startswith("result ")]
+        self.assertEqual(results, [5, 5, 5, 5, -1, -1, -1, -1, 0, 5, -1])
+        self.assertEqual(dumps[2:], [
+            "68656c6c6f00----",  # sprintf: the text and a NUL
+            "68656c6c6f00----",  # room to spare: a NUL
+            "68656c6c6f00----",  # just room for the NUL
+            "68656c6c6f------",  # exactly fills it: the count, unterminated (MSVC)
+            "68656c----------",  # cut
+            "----------------",  # size 0: nothing written
+            "00--------------",  # a wide string that cannot be narrowed: empty, -1
+            "00--------------",  # sprintf too
+            "----------------",  # size 0, empty text: 0, nothing written
+            "68656c6c6f00----",  # a size_t: "-1" is no limit
+            "----------------",  # an error with size 0: still nothing written
+        ])
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

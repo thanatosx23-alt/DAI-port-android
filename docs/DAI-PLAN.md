@@ -116,6 +116,22 @@ while no translated code exists:
     - the target resumes in its establisher frame, through a host-side unwind to the
       translated function holding that frame;
     - the `__finally` blocks and C++ destructors on the way run in order.
+- **The kernel's printf family (done, host-tested).** `sprintf`, `_snprintf` and
+  `_vsnprintf` were missing. `warden_format.cc` formats the format string to MSVC's rules,
+  reading guest memory and argument slots through callbacks:
+  - **Format rules:** flags, `*` width and precision, the sizes `h`, `l`, `ll`, `w`,
+    `I32` and `I64`, wide strings in UTF-16BE, `%p` as eight upper-case hex digits,
+    and `%n`.
+  - **Result rules:** `_snprintf` returns −1 when it cuts the text. When the text
+    exactly fills the buffer, it returns the count and writes no NUL.
+
+  `test_guest_format` (`tools/format_host.cc`) checks it against the C library's
+  printf, and every mutation tried is caught. `warden_imports_strings.cc` binds it to
+  the guest. Arguments sit in 64-bit slots, as Xenia reads them: from the first variadic
+  register, then from the stack at r1 + 0x50 + 8(n − 8). A va_list is read as a list
+  of 8-byte slots. The binding is syntax-checked only.
+  - **Where it differs from MSVC:** `%a` follows the host's library, which trims
+    trailing zeros where MSVC prints 13 hex digits.
 
 ## Phase 1 - a function map (the work DAORecomp did for Origins)
 
