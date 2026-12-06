@@ -6,6 +6,9 @@ only: IDs, header fields, import names, file counts. The 0.1.0 report counted ea
 function import twice (see "Import gap" below); the numbers here are corrected, and a
 0.2.0 run on the same discs produced the same ones directly.
 
+The full 0.5.0 report, with every import, header and exception handler, and the
+import gap as it stands now, is [`dai-xex-data.md`](dai-xex-data.md).
+
 ## Identity and layout
 
 | | Disc 1 | Disc 2 |
