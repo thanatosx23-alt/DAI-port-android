@@ -1,10 +1,14 @@
 # Inquisition: plan
 
-Where this fork stands and what each phase would take. Written before anyone has run
-the tools on a real Inquisition disc, so every estimate below is to be replaced with a
-measurement once step 0 has been run.
+Where this fork stands and what each phase would take.
 
-## Step 0 - assessment (tools ready, needs a disc)
+## Step 0 - assessment (first run done)
+
+**First results:** [`docs/data/dai-step0-findings.md`](data/dai-step0-findings.md). Both
+discs read; the loader reads every executable. The game is a launcher plus three modules
+(DA3.Main 31 MiB, DA3.Splash 17 MiB, Engine.BuildInfo), about 49 MiB of image in all;
+162 imports missing from the inherited runtime, module loading (`XexLoadImage`) among
+them. Phase 1 therefore maps four images, and Phase 2 starts with module loading.
 
 Run on your own disc(s): `tools/dai/disc_info.py`, `xex_info.py --image`,
 `import_gap.py --compare <Origins>` (README, "Running the assessment").

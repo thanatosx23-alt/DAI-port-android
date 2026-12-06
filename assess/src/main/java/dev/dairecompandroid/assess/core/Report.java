@@ -1,5 +1,6 @@
 package dev.dairecompandroid.assess.core;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -41,15 +42,108 @@ public final class Report {
                             .append(Bytes.size(t.bytes)).append(" |\n");
                 }
             }
+            if (!a.largest.isEmpty()) {
+                s.append("\nLargest files:\n\n");
+                for (Xdvdfs.FileEntry f : a.largest) {
+                    s.append("- `").append(f.path).append("` ").append(Bytes.size(f.size)).append("\n");
+                }
+            }
+            Assessment same = sameExecutables(discs, a);
+            if (same != null) {
+                s.append("\nIts executables are the same as on ").append(same.sourceName)
+                        .append(" (names, sizes, versions and image layout");
+                if (!a.executables.isEmpty() && a.executables.get(0).headers != null) {
+                    Xex.Headers h = a.executables.get(0).headers;
+                    s.append("; this disc's launcher says media ").append(h.mediaId).append(", disc ")
+                            .append(h.disc).append(" of ").append(h.discCount);
+                }
+                s.append(").\n");
+                continue;
+            }
+            if (a.title != null) {
+                s.append("\n### The game's imports\n\n");
+                s.append("Launcher and title modules together, each import once: ")
+                        .append(a.title.path).append(".\n");
+                gap(s, a.title, "####");
+            }
+            List<Assessment.Executable> system = new ArrayList<Assessment.Executable>();
             for (Assessment.Executable e : a.executables) {
-                executable(s, e);
+                if (e.role.equals(Assessment.SYSTEM)) {
+                    system.add(e);
+                } else {
+                    executable(s, e, a.title == null || e.role.equals(Assessment.OTHER));
+                }
+            }
+            if (!system.isEmpty()) {
+                s.append("\n### Console system update (").append(system.size())
+                        .append(" executables)\n\n");
+                s.append("`$SystemUpdate/` holds the Xbox 360 dashboard update that ships on game discs. "
+                        + "It is not part of the game and is not assessed; headers only.\n\n");
+                s.append("| file | size | PE name | version |\n|---|---:|---|---|\n");
+                for (Assessment.Executable e : system) {
+                    Xex.Headers h = e.headers;
+                    s.append("| `").append(e.path.substring(e.path.indexOf('/') + 1)).append("` | ")
+                            .append(Bytes.size(e.size)).append(" | ")
+                            .append(h != null && h.originalPeName != null ? h.originalPeName : "?").append(" | ")
+                            .append(h != null && h.version != null ? h.version : "?").append(" |\n");
+                }
             }
         }
         return s.toString();
     }
 
-    private static void executable(StringBuilder s, Assessment.Executable e) {
-        s.append("\n### `").append(e.path).append("` (").append(Bytes.size(e.size)).append(")\n\n");
+    /** An earlier disc whose executables match this one's, or null. */
+    private static Assessment sameExecutables(List<Assessment> discs, Assessment a) {
+        String mine = fingerprint(a);
+        if (mine == null) return null;
+        for (Assessment other : discs) {
+            if (other == a) return null;
+            if (other.error == null && mine.equals(fingerprint(other))) return other;
+        }
+        return null;
+    }
+
+    private static String fingerprint(Assessment a) {
+        if (a.executables.isEmpty()) return null;
+        StringBuilder s = new StringBuilder();
+        for (Assessment.Executable e : a.executables) {
+            s.append(e.path.toLowerCase(java.util.Locale.ROOT)).append(' ').append(e.size);
+            if (e.headers != null) {
+                s.append(' ').append(e.headers.titleId).append(' ').append(e.headers.version)
+                        .append(' ').append(e.headers.imageBase).append(' ').append(e.headers.imageSize)
+                        .append(' ').append(e.headers.entryPoint);
+            }
+            s.append(' ').append(e.gap.size()).append('\n');
+        }
+        return s.toString();
+    }
+
+    private static void gap(StringBuilder s, Assessment.Executable e, String heading) {
+        int implemented = e.implementedCount();
+        int variables = 0;
+        for (Assessment.GapRow r : e.gap) if (r.variable) variables++;
+        s.append("\n**Import gap:** ").append(e.gap.size()).append(" imports (")
+                .append(e.gap.size() - variables).append(" functions, ").append(variables)
+                .append(" variables), ").append(implemented)
+                .append(" implemented by the inherited runtime, ").append(e.gap.size() - implemented)
+                .append(" missing.\n");
+        for (Map.Entry<String, List<Assessment.GapRow>> g : e.missingByFamily().entrySet()) {
+            s.append("\n").append(heading).append(" ").append(g.getKey()).append(" (")
+                    .append(g.getValue().size()).append(")\n\n");
+            for (Assessment.GapRow r : g.getValue()) {
+                s.append("- `").append(r.name).append("` (").append(r.library).append(" ")
+                        .append(String.format(java.util.Locale.ROOT, "%04X", r.ordinal))
+                        .append(r.variable ? ", variable" : "").append(")\n");
+            }
+        }
+    }
+
+    private static void executable(StringBuilder s, Assessment.Executable e, boolean listGap) {
+        s.append("\n### `").append(e.path).append("` (").append(Bytes.size(e.size));
+        if (!e.role.equals(Assessment.OTHER)) {
+            s.append(", ").append(e.role);
+        }
+        s.append(")\n\n");
         if (e.headerError != null) {
             s.append("Headers unreadable: ").append(e.headerError).append("\n");
             return;
@@ -92,17 +186,12 @@ public final class Report {
         }
         s.append("- loaded in ").append(e.loadMillis).append(" ms (").append(e.image.blocks)
                 .append(" blocks)\n");
-        int implemented = e.implementedCount();
-        s.append("\n**Import gap:** ").append(e.gap.size()).append(" imports, ").append(implemented)
-                .append(" implemented by the inherited runtime, ").append(e.gap.size() - implemented)
-                .append(" missing.\n");
-        for (Map.Entry<String, List<Assessment.GapRow>> g : e.missingByFamily().entrySet()) {
-            s.append("\n#### ").append(g.getKey()).append(" (").append(g.getValue().size()).append(")\n\n");
-            for (Assessment.GapRow r : g.getValue()) {
-                s.append("- `").append(r.name).append("` (").append(r.library).append(" ")
-                        .append(String.format("%04X", r.ordinal)).append(r.variable ? ", variable" : "")
-                        .append(")\n");
-            }
+        if (listGap) {
+            gap(s, e, "####");
+        } else {
+            int implemented = e.implementedCount();
+            s.append("- imports: ").append(e.gap.size()).append(", ").append(e.gap.size() - implemented)
+                    .append(" missing (listed under the game's imports)\n");
         }
     }
 

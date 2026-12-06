@@ -57,6 +57,7 @@ final class Model {
     final List<Disc> discs = new ArrayList<Disc>();
     int selected = -1;
     int selectedExecutable;
+    int importsScope = -1;  // Imports page: -1 the whole game, else an executable
     Catalog catalog;
     String catalogError;
     private final List<Listener> listeners = new ArrayList<Listener>();
@@ -272,11 +273,16 @@ final class Model {
         if (a.executables.isEmpty()) {
             return a.fileCount + " files, no executable";
         }
-        Assessment.Executable e = a.executables.get(0);
+        Assessment.Executable e = a.title != null ? a.title : a.executables.get(0);
         if (e.headers == null) return "Executable headers unreadable";
         if (!e.loaded) return "Loader failed: " + e.loadError;
         int missing = e.gap.size() - e.implementedCount();
-        return "Title " + e.headers.titleId + " · " + e.gap.size() + " imports, " + missing + " missing";
+        int modules = 0;
+        for (Assessment.Executable x : a.executables) {
+            if (x.role.equals(Assessment.MODULE)) modules++;
+        }
+        return "Title " + e.headers.titleId + (modules > 0 ? " · launcher + " + modules + " modules" : "")
+                + " · " + e.gap.size() + " imports, " + missing + " missing";
     }
 
     // ------------------------------------------------------------------ persistence

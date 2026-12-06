@@ -490,6 +490,7 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
                 public void onClick(View v) {
                     model.selected = index;
                     model.selectedExecutable = 0;
+                    model.importsScope = -1;
                     show(d.result != null ? 1 : 0);
                 }
             });
@@ -651,24 +652,11 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
             prompt("No .xex executable on this disc. Inquisition's is on its first disc.");
             return;
         }
-        if (a.executables.size() > 1) {
-            LinearLayout chips = Ui.row(this);
-            for (int i = 0; i < a.executables.size(); i++) {
-                final int index = i;
-                TextView b = smallButton(a.executables.get(i).path,
-                        i == model.selectedExecutable ? Ui.ACCENT_DIM : Ui.CARD, new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                model.selectedExecutable = index;
-                                render();
-                            }
-                        });
-                chips.addView(b);
-            }
-            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-            hs.addView(chips);
-            page.addView(hs, Ui.fill(this, 16));
+        if (gameExecutables(a) == 0) {
+            prompt("Only the console's system update is on this disc: no game executable.");
+            return;
         }
+        executableChips(a, false);
         Assessment.Executable e = model.selectedExecutable();
         if (e.headers == null) {
             prompt(e.path + ": " + e.headerError);
@@ -686,6 +674,11 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
         }
         LinearLayout id = addCard("Identity");
         id.addView(Ui.field(this, "Path", e.path, false));
+        if (!e.role.equals(Assessment.OTHER)) {
+            id.addView(Ui.field(this, "Role", e.role.equals(Assessment.LAUNCHER)
+                    ? "launcher (default.xex)" : e.role.equals(Assessment.MODULE)
+                    ? "title module (same title ID; the launcher loads it)" : e.role, false));
+        }
         id.addView(Ui.field(this, "Title ID", String.valueOf(h.titleId), true));
         id.addView(Ui.field(this, "Media ID", String.valueOf(h.mediaId), true));
         id.addView(Ui.field(this, "Version", h.version + " (base " + h.baseVersion + ")", true));
@@ -728,11 +721,70 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
         }
     }
 
+    /** Executables that are the game's (launcher, modules, other): sorted first. */
+    private static int gameExecutables(Assessment a) {
+        int n = 0;
+        for (Assessment.Executable e : a.executables) {
+            if (!e.role.equals(Assessment.SYSTEM)) n++;
+        }
+        return n;
+    }
+
+    /**
+     * A chip per game executable (index -1: the whole game, on the Imports page). The
+     * console's system update is left out and counted below the chips.
+     */
+    private void executableChips(Assessment a, final boolean withWholeGame) {
+        int count = gameExecutables(a);
+        int system = a.executables.size() - count;
+        if (count > 1 || withWholeGame && a.title != null) {
+            LinearLayout chips = Ui.row(this);
+            int selected = withWholeGame && a.title != null ? model.importsScope : model.selectedExecutable;
+            for (int i = withWholeGame && a.title != null ? -1 : 0; i < count; i++) {
+                final int index = i;
+                String label;
+                if (i < 0) {
+                    label = "Whole game";
+                } else {
+                    Assessment.Executable x = a.executables.get(i);
+                    label = x.path + (x.role.equals(Assessment.OTHER) ? "" : " · " + x.role);
+                }
+                TextView b = smallButton(label, i == selected ? Ui.ACCENT_DIM : Ui.CARD,
+                        new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                if (withWholeGame) {
+                                    model.importsScope = index;
+                                    if (index >= 0) model.selectedExecutable = index;
+                                } else {
+                                    model.selectedExecutable = index;
+                                }
+                                render();
+                            }
+                        });
+                chips.addView(b);
+            }
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.addView(chips);
+            page.addView(hs, Ui.fill(this, 16));
+        }
+        if (system > 0) {
+            TextView note = Ui.text(this, system + " executables in $SystemUpdate/ are the console's dashboard "
+                    + "update, not the game: left out here, listed in the report.", 14, Ui.TEXT_DIM, false);
+            page.addView(note, Ui.fill(this, 12));
+        }
+    }
+
     private void importsPage() {
         Assessment a = selectedResult("Imports");
         if (a == null) return;
         title("Imports", a.sourceName);
-        Assessment.Executable e = model.selectedExecutable();
+        if (gameExecutables(a) == 0) {
+            prompt("No game executable on this disc.");
+            return;
+        }
+        executableChips(a, true);
+        Assessment.Executable e = a.title != null && model.importsScope < 0 ? a.title : model.selectedExecutable();
         if (e == null || !e.loaded) {
             prompt("The executable must load before its imports can be read. See Executable.");
             return;
@@ -747,7 +799,8 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
         int donutSize = Ui.dp(this, mode == Mode.COMPACT ? 150 : 220);
         top.addView(new Widgets.Donut(this, implemented, missing), new LinearLayout.LayoutParams(donutSize, donutSize));
         LinearLayout stats = Ui.column(this);
-        stats.addView(Ui.stat(this, String.valueOf(e.gap.size()), "imports in " + e.path, Ui.TEXT),
+        stats.addView(Ui.stat(this, String.valueOf(e.gap.size()),
+                e == a.title ? "imports in the whole game" : "imports in " + e.path, Ui.TEXT),
                 Ui.fill(this, 0));
         LinearLayout pair = Ui.row(this);
         pair.addView(Ui.stat(this, String.valueOf(implemented), "the runtime has", Ui.ACCENT), Ui.weight(1f, 0));
@@ -806,7 +859,7 @@ public final class MainActivity extends Activity implements Model.Listener, Sens
             LinearLayout card = addCard(g.getKey() + " (" + g.getValue().size() + ")");
             StringBuilder s = new StringBuilder();
             for (Assessment.GapRow r : g.getValue()) {
-                s.append(String.format("%-36s %s %04X%s", r.name, r.library.replace(".exe", "").replace(".xex", ""),
+                s.append(String.format(java.util.Locale.ROOT, "%-36s %s %04X%s", r.name, r.library.replace(".exe", "").replace(".xex", ""),
                         r.ordinal, r.variable ? " var" : "")).append('\n');
             }
             TextView names = Ui.mono(this, s.toString().trim(), 14, Ui.TEXT);

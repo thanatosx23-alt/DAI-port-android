@@ -95,8 +95,15 @@ def named_imports(source, inner):
                              "step 0." % (label, e))
     names = xexlib.export_tables()
     out = {}
-    for lib, ordinal, kind, _slot in imports:
-        name = names.get((lib, ordinal), ("%s#%04X" % (lib, ordinal), ""))[0]
+    # A function import has two records, its address (type 0, "var") and its thunk
+    # (type 1, "func"): only Xenia's table says whether an export is a variable.
+    thunked = {(lib, o) for lib, o, kind, _slot in imports if kind == "func"}
+    for lib, ordinal, _kind, _slot in imports:
+        name, xkind = names.get((lib, ordinal), ("%s#%04X" % (lib, ordinal), ""))
+        if xkind:
+            kind = "var" if xkind == "kVariable" else "func"
+        else:
+            kind = "func" if (lib, ordinal) in thunked else "var"
         out[name] = {"library": lib, "ordinal": ordinal, "type": kind}
     return label, out
 

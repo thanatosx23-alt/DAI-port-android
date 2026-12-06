@@ -23,6 +23,7 @@ public final class Catalog {
     private final Map<String, String> names = new HashMap<String, String>();
     private final Set<String> functions = new HashSet<String>();
     private final Set<String> variables = new HashSet<String>();
+    private final Map<String, Boolean> exportIsVariable = new HashMap<String, Boolean>();
 
     public static Catalog load(InputStream exports, InputStream runtime) throws IOException {
         Catalog c = new Catalog();
@@ -31,7 +32,11 @@ public final class Catalog {
         while ((line = r.readLine()) != null) {
             String[] f = line.split("\t");
             if (f.length >= 3 && !line.startsWith("#")) {
-                c.names.put(key(f[0], Integer.parseInt(f[1], 16)), f[2]);
+                String k = key(f[0], Integer.parseInt(f[1], 16));
+                c.names.put(k, f[2]);
+                if (f.length >= 4) {
+                    c.exportIsVariable.put(k, f[3].equals("kVariable"));
+                }
             }
         }
         r = new BufferedReader(new InputStreamReader(runtime, StandardCharsets.UTF_8));
@@ -55,6 +60,16 @@ public final class Catalog {
 
     public boolean known(String library, int ordinal) {
         return names.containsKey(key(library, ordinal));
+    }
+
+    /**
+     * Whether Xenia's tables call this export a variable (true), a function (false), or do
+     * not say (null). The import records cannot tell: a function import has an address
+     * record (type 0) as well as its thunk (type 1), so type 0 alone is no proof of a
+     * variable.
+     */
+    public Boolean exportIsVariable(String library, int ordinal) {
+        return exportIsVariable.get(key(library, ordinal));
     }
 
     public boolean implemented(String name, boolean variable) {

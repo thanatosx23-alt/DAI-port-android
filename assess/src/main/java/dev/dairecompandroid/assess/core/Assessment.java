@@ -44,8 +44,15 @@ public final class Assessment {
         public String family;
     }
 
+    /** What an executable on the disc is, as far as porting goes. */
+    public static final String LAUNCHER = "launcher";       // default.xex
+    public static final String MODULE = "title module";     // same title ID, loaded by the launcher
+    public static final String SYSTEM = "system update";    // $SystemUpdate/: the console's dashboard
+    public static final String OTHER = "other";
+
     public static final class Executable {
         public String path;
+        public String role = OTHER;
         public long size;
         public Xex.Headers headers;
         public String headerError;
@@ -65,31 +72,36 @@ public final class Assessment {
 
         /** Missing imports grouped by subsystem, largest group first. */
         public LinkedHashMap<String, List<GapRow>> missingByFamily() {
-            Map<String, List<GapRow>> groups = new HashMap<String, List<GapRow>>();
-            for (GapRow r : gap) {
-                if (!r.implemented) {
-                    List<GapRow> list = groups.get(r.family);
-                    if (list == null) {
-                        groups.put(r.family, list = new ArrayList<GapRow>());
-                    }
-                    list.add(r);
-                }
-            }
-            List<Map.Entry<String, List<GapRow>>> entries =
-                    new ArrayList<Map.Entry<String, List<GapRow>>>(groups.entrySet());
-            Collections.sort(entries, new Comparator<Map.Entry<String, List<GapRow>>>() {
-                @Override
-                public int compare(Map.Entry<String, List<GapRow>> a, Map.Entry<String, List<GapRow>> b) {
-                    int c = b.getValue().size() - a.getValue().size();
-                    return c != 0 ? c : a.getKey().compareTo(b.getKey());
-                }
-            });
-            LinkedHashMap<String, List<GapRow>> out = new LinkedHashMap<String, List<GapRow>>();
-            for (Map.Entry<String, List<GapRow>> e : entries) {
-                out.put(e.getKey(), e.getValue());
-            }
-            return out;
+            return Assessment.missingByFamily(gap);
         }
+    }
+
+    /** Missing imports grouped by subsystem, largest group first. */
+    public static LinkedHashMap<String, List<GapRow>> missingByFamily(List<GapRow> gap) {
+        Map<String, List<GapRow>> groups = new HashMap<String, List<GapRow>>();
+        for (GapRow r : gap) {
+            if (!r.implemented) {
+                List<GapRow> list = groups.get(r.family);
+                if (list == null) {
+                    groups.put(r.family, list = new ArrayList<GapRow>());
+                }
+                list.add(r);
+            }
+        }
+        List<Map.Entry<String, List<GapRow>>> entries =
+                new ArrayList<Map.Entry<String, List<GapRow>>>(groups.entrySet());
+        Collections.sort(entries, new Comparator<Map.Entry<String, List<GapRow>>>() {
+            @Override
+            public int compare(Map.Entry<String, List<GapRow>> a, Map.Entry<String, List<GapRow>> b) {
+                int c = b.getValue().size() - a.getValue().size();
+                return c != 0 ? c : a.getKey().compareTo(b.getKey());
+            }
+        });
+        LinkedHashMap<String, List<GapRow>> out = new LinkedHashMap<String, List<GapRow>>();
+        for (Map.Entry<String, List<GapRow>> e : entries) {
+            out.put(e.getKey(), e.getValue());
+        }
+        return out;
     }
 
     public String sourceName;
@@ -102,6 +114,11 @@ public final class Assessment {
     public Map<String, List<String>> engineMarkers = new TreeMap<String, List<String>>();
     public List<Xdvdfs.FileEntry> largest = new ArrayList<Xdvdfs.FileEntry>();
     public List<Executable> executables = new ArrayList<Executable>();
+    /**
+     * The game's whole import surface: launcher and title modules together, each import
+     * once. Null when there is no launcher. Its path names the executables it covers.
+     */
+    public Executable title;
     public String error;
 
     private static final String[][] ENGINES = {
@@ -146,13 +163,12 @@ public final class Assessment {
                     exes.add(f);
                 }
             }
-            // default.xex first: it is the title; others are often small helpers.
+            // default.xex first, the console's own update last (and only its headers read).
             Collections.sort(exes, new Comparator<Xdvdfs.FileEntry>() {
                 @Override
                 public int compare(Xdvdfs.FileEntry x, Xdvdfs.FileEntry y) {
-                    boolean dx = x.path.equalsIgnoreCase("default.xex");
-                    boolean dy = y.path.equalsIgnoreCase("default.xex");
-                    return dx == dy ? x.path.compareToIgnoreCase(y.path) : dx ? -1 : 1;
+                    int c = rank(x.path) - rank(y.path);
+                    return c != 0 ? c : x.path.compareToIgnoreCase(y.path);
                 }
             });
             for (int i = 0; i < exes.size() && !progress.cancelled(); i++) {
@@ -168,9 +184,21 @@ public final class Assessment {
                     a.executables.add(e);
                     continue;
                 }
-                byte[] file = disc.readFile(f.path, 0);
-                a.executables.add(analyse(f.path, file, catalog, progress, from, to));
+                boolean system = isSystemUpdate(f.path);
+                byte[] file = disc.readFile(f.path, system ? 64 << 10 : 0);
+                if (system && file.length >= 12) {
+                    // the headers end where the image data starts (offset 8)
+                    long headerEnd = ((file[8] & 0xFFL) << 24) | ((file[9] & 0xFF) << 16)
+                            | ((file[10] & 0xFF) << 8) | (file[11] & 0xFF);
+                    if (headerEnd > file.length && headerEnd <= f.size && headerEnd < 16 << 20) {
+                        file = disc.readFile(f.path, headerEnd);
+                    }
+                }
+                Executable e = system ? headersOnly(f.path, f.size, file)
+                        : analyse(f.path, file, catalog, progress, from, to);
+                a.executables.add(e);
             }
+            classify(a);
         } catch (IOException e) {
             a.error = "Read error: " + e.getMessage();
         } catch (OutOfMemoryError e) {
@@ -179,6 +207,114 @@ public final class Assessment {
         progress.update("Done", 1f);
         return a;
     }
+
+    private static boolean isSystemUpdate(String path) {
+        return path.toLowerCase(Locale.ROOT).startsWith("$systemupdate/");
+    }
+
+    private static int rank(String path) {
+        return path.equalsIgnoreCase("default.xex") ? 0 : isSystemUpdate(path) ? 2 : 1;
+    }
+
+    private static Executable headersOnly(String path, long size, byte[] head) {
+        Executable e = new Executable();
+        e.path = path;
+        e.size = size;
+        try {
+            e.headers = Xex.parseHeaders(head);
+        } catch (Xex.XexException ex) {
+            e.headerError = ex.getMessage();
+        }
+        return e;
+    }
+
+    /**
+     * Sorts the executables into roles. The launcher's title ID marks the game's own
+     * modules (an Inquisition disc has DA3.Main, DA3.Splash and Engine.BuildInfo beside
+     * its small launcher); $SystemUpdate holds the console's dashboard, not the game.
+     * Then the title's import surface: every import of launcher and modules, once.
+     */
+    static void classify(Assessment a) {
+        Executable launcher = null;
+        for (Executable e : a.executables) {
+            if (e.path.equalsIgnoreCase("default.xex")) {
+                e.role = LAUNCHER;
+                launcher = e;
+            } else if (isSystemUpdate(e.path)) {
+                e.role = SYSTEM;
+            }
+        }
+        String titleId = launcher != null && launcher.headers != null ? launcher.headers.titleId : null;
+        List<Executable> parts = new ArrayList<Executable>();
+        for (Executable e : a.executables) {
+            if (e.role.equals(OTHER) && titleId != null && e.headers != null
+                    && titleId.equals(e.headers.titleId)) {
+                e.role = MODULE;
+            }
+            if (e.role.equals(LAUNCHER) || e.role.equals(MODULE)) {
+                parts.add(e);
+            }
+        }
+        // launcher, then modules by image size (the main module first), then the rest
+        Collections.sort(a.executables, new Comparator<Executable>() {
+            @Override
+            public int compare(Executable x, Executable y) {
+                int c = order(x) - order(y);
+                if (c == 0 && x.role.equals(MODULE)) {
+                    c = Long.compare(imageSize(y), imageSize(x));
+                }
+                return c != 0 ? c : x.path.compareToIgnoreCase(y.path);
+            }
+        });
+        if (launcher == null) {
+            return;
+        }
+        Executable t = new Executable();
+        t.role = LAUNCHER;
+        Collections.sort(parts, new Comparator<Executable>() {
+            @Override
+            public int compare(Executable x, Executable y) {
+                return order(x) - order(y);
+            }
+        });
+        StringBuilder name = new StringBuilder();
+        Map<String, GapRow> union = new TreeMap<String, GapRow>();
+        t.loaded = true;
+        for (Executable e : parts) {
+            name.append(name.length() == 0 ? "" : " + ").append(e.path);
+            t.size += e.size;
+            if (!e.loaded) {
+                t.loaded = false;
+                t.loadError = (t.loadError == null ? "" : t.loadError + "; ") + e.path + " not read";
+            }
+            for (GapRow r : e.gap) {
+                String k = r.library + "#" + r.ordinal;
+                if (!union.containsKey(k)) {
+                    union.put(k, r);
+                }
+            }
+        }
+        t.path = name.toString();
+        t.headers = launcher.headers;
+        t.gap.addAll(union.values());
+        Collections.sort(t.gap, BY_NAME);
+        a.title = t;
+    }
+
+    private static int order(Executable e) {
+        return e.role.equals(LAUNCHER) ? 0 : e.role.equals(MODULE) ? 1 : e.role.equals(OTHER) ? 2 : 3;
+    }
+
+    private static long imageSize(Executable e) {
+        return e.headers != null ? e.headers.imageSize & 0xFFFFFFFFL : 0;
+    }
+
+    private static final Comparator<GapRow> BY_NAME = new Comparator<GapRow>() {
+        @Override
+        public int compare(GapRow x, GapRow y) {
+            return x.name.compareTo(y.name);
+        }
+    };
 
     private static void survey(Assessment a, List<Xdvdfs.FileEntry> files) {
         Map<String, TypeStat> byType = new HashMap<String, TypeStat>();
@@ -248,24 +384,35 @@ public final class Assessment {
         e.loadMillis = (System.nanoTime() - start) / 1000000;
         if (e.loaded) {
             progress.update("Naming imports", from + (to - from) * 0.9f);
+            // One row per imported export. A function import has two records, its address
+            // (type 0) and its thunk (type 1); only Xenia's table says what a type 0 is.
+            Map<String, GapRow> rows = new LinkedHashMap<String, GapRow>();
+            Map<String, Boolean> thunk = new HashMap<String, Boolean>();
             for (Xex.Import imp : e.image.imports) {
+                String k = imp.library + "#" + imp.ordinal;
+                if (!imp.variable) thunk.put(k, true);
+                if (rows.containsKey(k)) {
+                    continue;
+                }
                 GapRow r = new GapRow();
                 r.library = imp.library;
                 r.ordinal = imp.ordinal;
-                r.variable = imp.variable;
+                rows.put(k, r);
                 r.knownName = catalog.known(imp.library, imp.ordinal);
                 r.name = catalog.name(imp.library, imp.ordinal);
-                imp.name = r.name;
-                r.implemented = catalog.implemented(r.name, r.variable);
                 r.family = Catalog.family(r.name);
+            }
+            for (Xex.Import imp : e.image.imports) {
+                imp.name = rows.get(imp.library + "#" + imp.ordinal).name;
+            }
+            for (Map.Entry<String, GapRow> en : rows.entrySet()) {
+                GapRow r = en.getValue();
+                Boolean v = catalog.exportIsVariable(r.library, r.ordinal);
+                r.variable = v != null ? v : !thunk.containsKey(en.getKey());
+                r.implemented = catalog.implemented(r.name, r.variable);
                 e.gap.add(r);
             }
-            Collections.sort(e.gap, new Comparator<GapRow>() {
-                @Override
-                public int compare(GapRow x, GapRow y) {
-                    return x.name.compareTo(y.name);
-                }
-            });
+            Collections.sort(e.gap, BY_NAME);
             e.image.data = null;  // the image can be large; keep only what was read from it
         }
         return e;

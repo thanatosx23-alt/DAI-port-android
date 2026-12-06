@@ -62,12 +62,27 @@ IMPORTS = [
 SLOT_START = 0x1000  # import slots live here in the image
 
 
+def records(imports):
+    """The import records an executable carries, as a real one does: a function has two,
+    its address (type 0) and its thunk (type 1); a variable has one (type 0). So a type 0
+    record alone does not make a variable - the bug the first real discs showed."""
+    out = []
+    for i, (lib, name, kind) in enumerate(imports):
+        out.append((i, lib, name, 0))
+        if kind == "func":
+            out.append((i, lib, name, 1))
+    return out
+
+
+RECORDS = records(IMPORTS)
+
+
 def aes_cbc_encrypt(key, data):
     enc = Cipher(algorithms.AES(key), modes.CBC(bytes(16))).encryptor()
     return enc.update(data) + enc.finalize()
 
 
-def make_image(ordinals, structured=False):
+def make_image(ordinals, structured=False, recs=None):
     """A deterministic image with import slots: random bytes (incompressible), or
     structured, compressible data for the Huffman-coded LZX cases."""
     if structured:
@@ -77,10 +92,9 @@ def make_image(ordinals, structured=False):
     image[0:2] = b"MZ"
     image[0x8000:0x9000] = bytes(0x1000)  # a zero run, for the basic format's gaps
     slots = []
-    for i, (lib, _name, kind) in enumerate(IMPORTS):
-        off = SLOT_START + 8 * i
-        value = ordinals[i] | ((1 if kind == "func" else 0) << 24)
-        struct.pack_into(">I", image, off, value)
+    for n, (i, _lib, _name, rtype) in enumerate(recs or RECORDS):
+        off = SLOT_START + 8 * n
+        struct.pack_into(">I", image, off, ordinals[i] | (rtype << 24))
         slots.append(BASE + off)
     return bytes(image), slots
 
@@ -139,10 +153,13 @@ def xex_lzx_body(stream, chunk=0x1F00, per_block=5):
 
 # ------------------------------------------------------------------ XEX2 container
 
-def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None):
+def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None, imports=None,
+              title_id=TITLE_ID, pe_name="dai_selftest.exe"):
     """lzx: None for stored LZX blocks, or a dict of lzx_encode.encode() options
-    (window_bits, block_plan, e8_filesize) for a Huffman-coded stream."""
-    image, slots = make_image(ordinals, structured=lzx is not None)
+    (window_bits, block_plan, e8_filesize) for a Huffman-coded stream. imports: another
+    [(library, name, kind)] than IMPORTS, with ordinals to match."""
+    recs = records(imports or IMPORTS)
+    image, slots = make_image(ordinals, structured=lzx is not None, recs=recs)
     window_bits = (lzx or {}).get("window_bits", 16)
 
     if compression == 0:
@@ -175,18 +192,18 @@ def build_xex(encrypted, compression, ordinals, corrupt=False, lzx=None):
     names = b"xboxkrnl.exe\0xam.xex\0\0\0"  # padded to 4
     libs = b""
     for li, lib in enumerate(("xboxkrnl.exe", "xam.xex")):
-        recs = [s for (l, _n, _k), s in zip(IMPORTS, slots) if l == lib]
-        block = struct.pack(">I", 40 + 4 * len(recs)) + bytes(20)
-        block += struct.pack(">IIIHH", 0, 0x20000000 | (0x5000 << 8), 0x20000000, li, len(recs))
-        block += b"".join(struct.pack(">I", r) for r in recs)
+        mine = [s for (_i, l, _n, _t), s in zip(recs, slots) if l == lib]
+        block = struct.pack(">I", 40 + 4 * len(mine)) + bytes(20)
+        block += struct.pack(">IIIHH", 0, 0x20000000 | (0x5000 << 8), 0x20000000, li, len(mine))
+        block += b"".join(struct.pack(">I", r) for r in mine)
         libs += block
     imports = struct.pack(">III", 12 + len(names) + len(libs), len(names), 2) + names + libs
     static = struct.pack(">I", 4 + 16 * 2)
     static += b"XAPILIB\0" + struct.pack(">HHHH", 2, 0, 20871, 0x4000 | 2)
     static += b"D3D9\0\0\0\0" + struct.pack(">HHHH", 2, 0, 20871, 0x4000 | 2)
-    pe = b"dai_selftest.exe\0"
+    pe = pe_name.encode() + b"\0"
     pe = struct.pack(">I", 4 + len(pe)) + pe + bytes(-(4 + len(pe)) % 4)
-    execution = struct.pack(">IIIIBBBBI", MEDIA_ID, 0x10000400, 0x10000000, TITLE_ID,
+    execution = struct.pack(">IIIIBBBBI", MEDIA_ID, 0x10000400, 0x10000000, title_id,
                             0, 1, 1, 2, 0)
     tls = struct.pack(">IIII", 64, BASE + 0x2000, 0x100, 0x80)
 
@@ -306,7 +323,7 @@ class DaiTools(unittest.TestCase):
         self.assertEqual([l["name"] for l in info["static_libraries"]], ["XAPILIB", "D3D9"])
         self.assertEqual(info["static_libraries"][0]["version"], "2.0.20871.2")
         self.assertEqual([(l["name"], l["records"]) for l in info["import_libraries"]],
-                         [("xboxkrnl.exe", 4), ("xam.xex", 2)])
+                         [("xboxkrnl.exe", 7), ("xam.xex", 4)])
         self.assertEqual(info["tls"]["slots"], 64)
 
         out = self.dir / "image.bin"
@@ -315,7 +332,7 @@ class DaiTools(unittest.TestCase):
         self.assertEqual(int(fields["base"], 16), BASE)
         self.assertEqual(int(fields["entry"], 16), ENTRY)
         got = [(lib, o, t) for lib, o, t, _s in imports]
-        want = [(lib, o, k) for (lib, _n, k), o in zip(IMPORTS, self.ordinals)]
+        want = [(lib, self.ordinals[i], "func" if t else "var") for i, lib, _n, t in RECORDS]
         self.assertEqual(got, want)
 
     def test_plain_none(self): self.check_variant(False, 0)
@@ -335,7 +352,7 @@ class DaiTools(unittest.TestCase):
         self.assertEqual(out.read_bytes(), image, "libmspack decoded something else")
         # Huffman coding must actually have compressed the structured image.
         self.assertLess(int(fields["data"]), IMAGE_SIZE * 3 // 4)
-        self.assertEqual(len(imports), len(IMPORTS))
+        self.assertEqual(len(imports), len(RECORDS))
         return blob, image
 
     V, A, U = lzx_encode.VERBATIM, lzx_encode.ALIGNED, lzx_encode.UNCOMPRESSED
@@ -424,8 +441,8 @@ class JavaCore(unittest.TestCase):
         names = xexlib.export_tables()
         by_name = {(lib, n): o for (lib, o), (n, _k) in names.items()}
         ordinals = [by_name[(lib, n)] for lib, n, _k in IMPORTS]
-        expected_imports = "\n".join("%s %04X %s" % (lib, o, k)
-                                      for (lib, _n, k), o in zip(IMPORTS, ordinals)) + "\n"
+        expected_imports = "\n".join("%s %04X %s" % (lib, ordinals[i], "func" if t else "var")
+                                      for i, lib, _n, t in RECORDS) + "\n"
 
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)
@@ -472,16 +489,29 @@ class JavaCore(unittest.TestCase):
                 (d / (name + ".bin")).write_bytes(data)
                 manifest.append("lzx\t%s.lzx\t%s.bin\t%d" % (name, name, 1 << bits))
 
+            # As on Inquisition's discs: a launcher, a title module it loads (same title
+            # ID, one import of its own), and the console's dashboard update.
             blob, _ = build_xex(True, 2, ordinals, lzx={})
-            disc = build_disc({"default.xex": blob, "Data/initfs_Xenon": b"\0" * 100,
+            module_imports = IMPORTS[:3] + [("xam.xex", "XamContentCreateEx", "func")]
+            module_ordinals = [by_name[(lib, n)] for lib, n, _k in module_imports]
+            module, _ = build_xex(True, 2, module_ordinals, lzx={}, imports=module_imports,
+                                  pe_name="Game.Main.dll")
+            dash, _ = build_xex(False, 0, ordinals, title_id=0xFFFE07D1, pe_name="dash.exe")
+            disc = build_disc({"default.xex": blob, "Game.Main.xex": module,
+                               "$SystemUpdate/dash.xex": dash,
+                               "Data/initfs_Xenon": b"\0" * 100,
                                "Data/layout.toc": b"\0" * 300, "Data/Win32.sb": b"\0" * 5000,
                                "Data/cas_01.cas": b"\0" * 9000})
             (d / "disc.iso").write_bytes(disc)
             functions, variables = import_gap.runtime_provides()
-            implemented = sum(1 for _lib, n, k in IMPORTS
-                              if n in (variables if k == "var" else functions))
-            manifest.append("disc\tdisc.iso\t-\t5;%08X;[Frostbite];%d;%d"
-                            % (TITLE_ID, implemented, len(IMPORTS) - implemented))
+            have = lambda n, k: n in (variables if k == "var" else functions)
+            implemented = sum(1 for _lib, n, k in IMPORTS if have(n, k))
+            title = set(IMPORTS) | set(module_imports)
+            title_done = sum(1 for _lib, n, k in title if have(n, k))
+            manifest.append("disc\tdisc.iso\t-\t7;%08X;[Frostbite];%d;%d;%s;%d;%d"
+                            % (TITLE_ID, implemented, len(IMPORTS) - implemented,
+                               "launcher,title module,system update",
+                               title_done, len(title) - title_done))
             (d / "manifest.tsv").write_text("\n".join(manifest) + "\n")
 
             root = xexlib.ROOT / "assess" / "src"

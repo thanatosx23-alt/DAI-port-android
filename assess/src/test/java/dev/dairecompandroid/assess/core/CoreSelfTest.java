@@ -122,9 +122,38 @@ public final class CoreSelfTest {
             if (!e.loaded) throw new AssertionError("load failed: " + e.loadError);
             check("implemented", e.implementedCount(), Integer.parseInt(want[3]));
             check("missing", e.gap.size() - e.implementedCount(), Integer.parseInt(want[4]));
-            String md = Report.markdown(java.util.Collections.singletonList(a), "test");
-            if (!md.contains("Import gap:") || !md.contains(want[1])) {
-                throw new AssertionError("report is missing its gap or title");
+            // one row per import, however many records it has
+            java.util.Set<String> seen = new java.util.HashSet<String>();
+            for (Assessment.GapRow r : e.gap) {
+                if (!seen.add(r.library + "#" + r.ordinal)) throw new AssertionError("duplicate " + r.name);
+            }
+            StringBuilder roles = new StringBuilder();
+            for (Assessment.Executable x : a.executables) {
+                roles.append(roles.length() == 0 ? "" : ",").append(x.role);
+            }
+            check("roles", roles.toString(), want[5]);
+            Assessment.Executable dash = a.executables.get(a.executables.size() - 1);
+            if (dash.loaded || dash.headers == null || !"dash.exe".equals(dash.headers.originalPeName)) {
+                throw new AssertionError("system update: headers only, and those read");
+            }
+            if (a.title == null) throw new AssertionError("no title import surface");
+            check("title implemented", a.title.implementedCount(), Integer.parseInt(want[6]));
+            check("title missing", a.title.gap.size() - a.title.implementedCount(), Integer.parseInt(want[7]));
+            boolean moduleImport = false;
+            for (Assessment.GapRow r : a.title.gap) moduleImport |= r.name.equals("XamContentCreateEx");
+            if (!moduleImport) throw new AssertionError("the module's own import is not in the title's");
+            Assessment again;
+            try (Source second = Source.open(new File(dir, f[1]))) {
+                again = Assessment.run(second, catalog, new Assessment.Progress() {
+                    @Override public void update(String stage, float fraction) {}
+                    @Override public boolean cancelled() { return false; }
+                });
+            }
+            String md = Report.markdown(java.util.Arrays.asList(a, again), "test");
+            for (String need : new String[] {"Import gap:", want[1], "The game's imports",
+                    "Console system update (1 executables)", "title module",
+                    "same as on"}) {
+                if (!md.contains(need)) throw new AssertionError("report lacks \"" + need + "\"");
             }
         }
     }

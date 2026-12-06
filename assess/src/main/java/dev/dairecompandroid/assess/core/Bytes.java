@@ -34,7 +34,7 @@ public final class Bytes {
     }
 
     public static String hex32(long v) {
-        return String.format("%08X", v & 0xFFFFFFFFL);
+        return String.format(java.util.Locale.ROOT, "%08X", v & 0xFFFFFFFFL);
     }
 
     /** An XEX version dword: major 4 bits, minor 4, build 16, qfe 8. */
@@ -53,13 +53,13 @@ public final class Bytes {
 
     public static String size(long bytes) {
         if (bytes >= 1L << 30) {
-            return String.format("%.2f GiB", bytes / 1073741824.0);
+            return String.format(java.util.Locale.ROOT, "%.2f GiB", bytes / 1073741824.0);
         }
         if (bytes >= 1L << 20) {
-            return String.format("%.1f MiB", bytes / 1048576.0);
+            return String.format(java.util.Locale.ROOT, "%.1f MiB", bytes / 1048576.0);
         }
         if (bytes >= 1L << 10) {
-            return String.format("%.1f KiB", bytes / 1024.0);
+            return String.format(java.util.Locale.ROOT, "%.1f KiB", bytes / 1024.0);
         }
         return bytes + " B";
     }
