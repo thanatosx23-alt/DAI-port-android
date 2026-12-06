@@ -56,6 +56,56 @@ extern "C" [[noreturn]] void dai_host_bad_indirect(uint32_t target, uint32_t lr)
   fprintf(stderr, "dai_host: indirect call to %08X (lr %08X): no translated function there\n",
           target, lr);
   XELOGE("host: indirect call to {:08X} (lr {:08X}): no translated function there", target, lr);
+  // The thread's guest registers as they stand (the generated code works on this one
+  // context in place), the words around the likely object pointers, and the guest
+  // stack's saved return addresses: enough to name the object and its callers.
+  if (PPCContext* c = warden::CurrentGuestContext()) {
+    const uint32_t regs[32] = {
+        c->r0.u32,  c->r1.u32,  c->r2.u32,  c->r3.u32,  c->r4.u32,  c->r5.u32,
+        c->r6.u32,  c->r7.u32,  c->r8.u32,  c->r9.u32,  c->r10.u32, c->r11.u32,
+        c->r12.u32, c->r13.u32, c->r14.u32, c->r15.u32, c->r16.u32, c->r17.u32,
+        c->r18.u32, c->r19.u32, c->r20.u32, c->r21.u32, c->r22.u32, c->r23.u32,
+        c->r24.u32, c->r25.u32, c->r26.u32, c->r27.u32, c->r28.u32, c->r29.u32,
+        c->r30.u32, c->r31.u32};
+    for (int i = 0; i < 32; i += 8) {
+      fprintf(stderr, "dai_host: r%-2d %08X %08X %08X %08X %08X %08X %08X %08X\n", i,
+              regs[i], regs[i + 1], regs[i + 2], regs[i + 3], regs[i + 4], regs[i + 5],
+              regs[i + 6], regs[i + 7]);
+    }
+    fprintf(stderr, "dai_host: ctr %08X lr %08X\n", c->ctr.u32, uint32_t(c->lr));
+    uint8_t* base = warden::GuestMemoryBase();
+    auto words = [&](const char* name, uint32_t at) {
+      at &= ~3u;
+      if (!base || at < 0x10000 || at > 0xFFFF0000u) {
+        return;
+      }
+      fprintf(stderr, "dai_host: [%s %08X]", name, at);
+      for (int i = 0; i < 16; ++i) {
+        const uint8_t* p = base + at + i * 4;
+        fprintf(stderr, " %02X%02X%02X%02X", p[0], p[1], p[2], p[3]);
+      }
+      fprintf(stderr, "\n");
+    };
+    words("r3", regs[3]);
+    words("r29", regs[29]);
+    words("r30", regs[30]);
+    words("r31", regs[31]);
+    // Back chain: each frame's first word links to the caller's frame, whose word at
+    // -8 holds the return address this title's prologues save (stw r12,-8(r1)).
+    uint32_t sp = regs[1];
+    fprintf(stderr, "dai_host: stack");
+    for (int i = 0; i < 16 && base && sp >= 0x10000 && sp < 0xFFFF0000u; ++i) {
+      const uint8_t* p = base + sp;
+      const uint32_t next = (uint32_t(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
+      if (next <= sp || next - sp > 0x100000) {
+        break;
+      }
+      const uint8_t* q = base + next - 8;
+      fprintf(stderr, " %08X", (uint32_t(q[0]) << 24) | (q[1] << 16) | (q[2] << 8) | q[3]);
+      sp = next;
+    }
+    fprintf(stderr, "\n");
+  }
   dai_host_dump();
   warden::LogGuestTraceNow("bad indirect call");
   xe::FlushLog();
