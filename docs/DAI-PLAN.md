@@ -319,7 +319,14 @@ instruction, has a built XenonRecomp translate it, compiles and runs the result,
 compares it with a big-endian PowerPC model on random and edge inputs (5,824 checks of 60
 forms pass). The second recompile left no unrecognized instruction; a second group then
 took its last warnings (55 `vpkd3d128` float16_4 packs with other pack/shift fields and
-one `rlwimi.`), checked the same way. Next: `longjmp`/`setjmp` and compiling the output.
+one `rlwimi.`), checked the same way, also built for arm64 and run under qemu
+(`test_vmx_ops.py --aarch64`: the same 7,360 checks pass through simde's NEON path).
+
+**Compiling it for arm64:** `recomp_setup.py compile --target arm64-win` compiles every
+generated file (no linking) with clang-cl for aarch64-pc-windows-msvc against the xwin
+winsysroot: the phone's instruction set and simde's NEON path, without the NDK.
+`--target android` does the same with the NDK's clang once it is installed. An
+interrupted run resumes. Still to do after that: `longjmp`/`setjmp`.
 
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 

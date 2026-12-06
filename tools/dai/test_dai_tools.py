@@ -1745,7 +1745,28 @@ class DaiTools(unittest.TestCase):
         self.assertIn("next: recompile", tool("status"))
         tool("recompile", "--bin", recomp)
         self.assertTrue((work / "ppc" / "DA3.Main" / "ppc_recomp.0.cpp").is_file())
-        self.assertIn("next: fix what the recompile logs report", tool("status"))
+        self.assertIn("next: compile --target arm64-win", tool("status"))
+
+        # compile: every generated file through the compiler, objects resumed, a
+        # rejected file reported and its object not kept.
+        cxx = self.dir / "fake_cxx.sh"
+        cxx.write_text('#!/bin/sh\nfor a; do [ "$prev" = -o ] && out="$a"; prev="$a"; '
+                       'src="$a"; done\ngrep -q BAD "$src" && { echo "error: bad" >&2; '
+                       'echo x > "$out"; exit 1; }\necho obj > "$out"\n')
+        cxx.chmod(0o755)
+        objs = self.dir / "objs"
+        compile_args = ("compile", "--target", "android", "--cxx", cxx, "--out", objs)
+        out = tool(*compile_args)
+        self.assertIn("ok: 1 of 1 compiled", out)
+        self.assertTrue((objs / "android" / "DA3.Main" / "ppc_recomp.0.o").is_file())
+        self.assertIn("(1 already compiled)", tool(*compile_args))
+        (work / "ppc" / "DA3.Main" / "ppc_recomp.1.cpp").write_text("BAD\n")
+        r = subprocess.run([sys.executable, str(HERE / "recomp_setup.py"), "--work", str(work)]
+                           + [str(x) for x in compile_args], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("1 failed", r.stdout)
+        self.assertIn("error: bad", r.stdout)
+        self.assertFalse((objs / "android" / "DA3.Main" / "ppc_recomp.1.o").exists())
 
         # A changed executable is refused, not configured.
         (work / "xex" / "default.xex").write_bytes(default[:-16])

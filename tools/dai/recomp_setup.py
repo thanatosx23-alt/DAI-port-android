@@ -18,6 +18,13 @@ this makes the starting point (docs/DAI-PLAN.md, Phase 1) from your own disc:
   analyse  runs XenonAnalyse on each executable for its jump tables
            (work/dai/config/<module>_switch_tables.toml).
   recompile  runs XenonRecomp on each configuration into work/dai/ppc/<module>/.
+  compile  compiles each module's generated C++ (compile only, never linking) for a
+           target and reports what the compiler rejects: arm64-win (clang-cl for
+           aarch64-pc-windows-msvc against the xwin winsysroot - the same arm64 code
+           through simde's NEON path, with no NDK needed), android (the NDK's
+           aarch64-linux-android33-clang++, as tools/compile_check.py) or host
+           (x86_64 Windows). Objects go to build/dai/compile/<target>/<module>/; a
+           file whose object is newer is skipped, so an interrupted run resumes.
   status   says what is there and what is next; changes nothing.
 
 Everything it writes is under work/, which git ignores: the executables are game
@@ -32,17 +39,21 @@ Usage:
   python3 tools/dai/recomp_setup.py config
   python3 tools/dai/recomp_setup.py analyse   --bin path/to/XenonAnalyse
   python3 tools/dai/recomp_setup.py recompile --bin path/to/XenonRecomp
+  python3 tools/dai/recomp_setup.py compile --target arm64-win [--module DA3.Splash]
   python3 tools/dai/recomp_setup.py status
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -324,6 +335,122 @@ def cmd_recompile(a):
     return run_tool(a, "XenonRecomp", command)
 
 
+# ------------------------------------------------------------------ compile
+
+SIMDE = ROOT / "third_party" / "XenonRecomp" / "thirdparty" / "simde"
+WINSYSROOT = ROOT / "toolchain" / "winsysroot"
+COMPILE_OUT = ROOT / "build" / "dai" / "compile"
+
+
+def find_clang_cl():
+    names = ["clang-cl.exe", "clang-cl"]
+    dirs = [pathlib.Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LLVM" / "bin"]
+    dirs += sorted(pathlib.Path.home().glob("LLVM-*/LLVM/bin"), reverse=True)
+    for d in dirs:
+        for n in names:
+            if (d / n).is_file():
+                return str(d / n)
+    for n in names:
+        found = shutil.which(n)
+        if found:
+            return found
+    return None
+
+
+def compile_command(target, cxx, src, obj, gen, opt):
+    if target == "android":
+        return [cxx, "-c", "-std=c++17", "-" + opt, "-w", "-fPIC",
+                "-I", str(gen), "-I", str(SIMDE), "-o", str(obj), str(src)]
+    # clang-cl: /arch:AVX on x86_64 (compile_check.py says why); arm64 has FRINTN.
+    command = [cxx]
+    if target == "arm64-win":
+        command.append("--target=aarch64-pc-windows-msvc")
+    command += ["/c", "/std:c++17", "/EHsc", "/" + opt, "/W0", "-winsysroot", str(WINSYSROOT),
+                "/I", str(gen), "/I", str(SIMDE), "/Fo" + str(obj), str(src)]
+    if target == "host":
+        command.insert(command.index("/c"), "/arch:AVX")
+    return command
+
+
+def cmd_compile(a):
+    manifest = load_manifest(a.work)
+    cxx = a.cxx
+    if not cxx:
+        if a.target == "android":
+            import compile_check
+            found = compile_check.android_compiler()
+            cxx = str(found) if found else None
+        else:
+            cxx = find_clang_cl()
+    if not cxx or not pathlib.Path(cxx).is_file() and not shutil.which(cxx):
+        raise SystemExit("error: no compiler for %s (give --cxx)" % a.target)
+    if a.target != "android" and not WINSYSROOT.is_dir():
+        raise SystemExit("error: no winsysroot at %s (tools/setup_winsysroot.py)" % rel_to_root(WINSYSROOT))
+    logs = a.work / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    print("compiler %s (%s, -%s)" % (cxx, a.target, a.opt))
+    failed_modules = 0
+    for module in manifest["modules"]:
+        s = stem(module["name"])
+        if a.module and s not in a.module and module["name"] not in a.module:
+            continue
+        gen = a.work / "ppc" / s
+        sources = sorted(gen.glob("ppc_recomp.*.cpp"), key=lambda p: int(p.stem.split(".")[1]))
+        if (gen / "ppc_func_mapping.cpp").is_file():
+            sources.append(gen / "ppc_func_mapping.cpp")
+        if a.limit:
+            sources = sources[:a.limit]
+        if not sources:
+            print("  %-22s no generated code (recompile first)" % module["name"])
+            failed_modules += 1
+            continue
+        out = a.out / a.target / s
+        out.mkdir(parents=True, exist_ok=True)
+        ext = ".o" if a.target == "android" else ".obj"
+        todo, skipped = [], 0
+        for src in sources:
+            obj = out / (src.stem + ext)
+            if obj.is_file() and obj.stat().st_mtime >= src.stat().st_mtime:
+                skipped += 1
+            else:
+                todo.append((src, obj))
+        print("  %-22s %d files (%d already compiled)" % (module["name"], len(sources), skipped))
+
+        def one(job):
+            src, obj = job
+            started = time.time()
+            r = subprocess.run(compile_command(a.target, cxx, src, obj, gen, a.opt),
+                               capture_output=True, text=True, errors="replace")
+            if r.returncode != 0 and obj.is_file():
+                obj.unlink()
+            return src, r.returncode, (r.stdout or "") + (r.stderr or ""), time.time() - started
+
+        started = time.time()
+        failures = []
+        log = logs / ("compile_%s_%s.log" % (a.target, s))
+        with open(log, "w", encoding="utf-8", errors="replace") as fh, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
+            done = 0
+            for src, code, output, seconds in pool.map(one, todo):
+                done += 1
+                fh.write("%s exit %d %.1fs\n%s\n" % (src.name, code, seconds, output))
+                fh.flush()
+                if code:
+                    failures.append((src, output))
+                if code or done % 25 == 0 or done == len(todo):
+                    print("    [%d/%d] %s%s  (%.0f min)" % (done, len(todo), src.name,
+                          "  FAILED" if code else "", (time.time() - started) / 60), flush=True)
+        print("  %-22s %s: %d of %d compiled, %d failed  (log %s)" % (
+            module["name"], "ok" if not failures else "FAILED", len(sources) - len(failures),
+            len(sources), len(failures), rel_to_root(log)))
+        for src, output in failures[:5]:
+            errors = [l for l in output.splitlines() if "error" in l.lower()]
+            for line in (errors or output.splitlines())[:4]:
+                print("      %s: %s" % (src.name, line.strip()[:200]))
+        failed_modules += bool(failures)
+    return 1 if failed_modules else 0
+
+
 # ------------------------------------------------------------------ status
 
 def cmd_status(a):
@@ -355,8 +482,8 @@ def cmd_status(a):
             if not state[key]:
                 next_step = next_step or step
                 break
-    print("next: %s" % (next_step or "fix what the recompile logs report, then build "
-                        "the output for arm64"))
+    print("next: %s" % (next_step or "compile --target arm64-win (then android, with "
+                        "the NDK), and fix what the compiler rejects"))
     return 0
 
 
@@ -372,13 +499,22 @@ def main():
     for name in ("analyse", "recompile"):
         p = sub.add_parser(name, help="run XenonAnalyse / XenonRecomp on every module")
         p.add_argument("--bin", required=True, help="path to the program")
+    c = sub.add_parser("compile", help="compile the generated C++ (no linking)")
+    c.add_argument("--target", default="arm64-win", choices=["arm64-win", "android", "host"])
+    c.add_argument("--cxx", help="the compiler (default: clang-cl, or the NDK's for android)")
+    c.add_argument("--module", action="append", help="only this module (repeatable)")
+    c.add_argument("--limit", type=int, default=0, help="only the first N files per module")
+    c.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    c.add_argument("--opt", default="O2", help="optimisation level (default O2)")
+    c.add_argument("--out", type=pathlib.Path, default=COMPILE_OUT,
+                   help="where the objects go (default build/dai/compile)")
     sub.add_parser("status", help="what is there and what is next")
     a = ap.parse_args()
     a.work = a.work.resolve()
     if a.command == "extract":
         a.title_id = a.title_id.upper()
     return {"extract": cmd_extract, "config": cmd_config, "analyse": cmd_analyse,
-            "recompile": cmd_recompile, "status": cmd_status}[a.command](a)
+            "recompile": cmd_recompile, "compile": cmd_compile, "status": cmd_status}[a.command](a)
 
 
 if __name__ == "__main__":

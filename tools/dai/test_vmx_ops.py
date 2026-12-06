@@ -17,6 +17,8 @@ another). Without XenonRecomp it says so and exits 0.
 
 Usage:
   python3 tools/dai/test_vmx_ops.py [--xenonrecomp PATH] [--keep DIR] [--trials N]
+  python3 tools/dai/test_vmx_ops.py --aarch64     the same code built for arm64 (simde's
+                                                  NEON path), run under qemu-aarch64
 """
 import argparse
 import math
@@ -454,6 +456,8 @@ def main():
     ap.add_argument("--keep", help="work in this folder and leave it")
     ap.add_argument("--trials", type=int, default=64)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--aarch64", action="store_true",
+                    help="build for aarch64-linux-gnu (static) and run under qemu-aarch64")
     args = ap.parse_args()
 
     recomp = Path(args.xenonrecomp or os.environ.get("DAI_XENONRECOMP", "")) if (
@@ -510,14 +514,19 @@ def main():
     simde = XENON / "thirdparty" / "simde"
     exe = work / ("harness.exe" if os.name == "nt" else "harness")
     sources = [str(work / "harness.cpp")] + [str(p) for p in sorted(out.glob("ppc_recomp.*.cpp"))]
-    cc = subprocess.run([cxx, "-std=c++20", "-O1", "-w", "-I", str(out), "-I", str(simde),
+    cross = ["--target=aarch64-linux-gnu", "-static", "-fuse-ld=lld"] if args.aarch64 else []
+    if args.aarch64 and not shutil.which("qemu-aarch64"):
+        print("SKIP: qemu-aarch64 not found")
+        return 0
+    cc = subprocess.run([cxx] + cross + ["-std=c++20", "-O1", "-w", "-I", str(out), "-I", str(simde),
                          "-I", str(simde / "simde"), "-o", str(exe)] + sources,
                         capture_output=True, text=True)
     if cc.returncode != 0:
         print(cc.stdout + cc.stderr[-6000:])
         print("FAIL: the generated code did not compile")
         return 1
-    run = subprocess.run([str(exe)], capture_output=True, text=True)
+    run = subprocess.run((["qemu-aarch64"] if args.aarch64 else []) + [str(exe)],
+                         capture_output=True, text=True)
     if run.returncode != 0:
         print(run.stdout[-2000:] + run.stderr[-2000:])
         print("FAIL: the harness exited %d" % run.returncode)
