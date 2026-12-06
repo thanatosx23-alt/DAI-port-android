@@ -6,7 +6,9 @@
 //
 //   D:\   game:\   \Device\Cdrom0\   (optionally behind \??\)   the game data root
 //   <root>:\ - a content root the title mounted (a save)        its folder, writable
-//   anything else - cache:\, a hard drive, a memory unit        not found, and logged
+//   \Device\Harddisk0\Partition1\Content\...                  installed content
+//                                  (XamContentResolve's path)   files/content/<type>/
+//   anything else - cache:\, the rest of a hard drive, a memory unit   not found, logged
 //
 // **Case-insensitive, per component**, as the console's filesystem is: an exact match
 // is tried first and is the common case, then the directory is searched.
@@ -24,6 +26,7 @@
 
 #include "warden_fs.h"
 #include "warden_debug_mode.h"
+#include "warden_content_path.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -35,6 +38,7 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -278,6 +282,27 @@ std::optional<GuestLocation> ParseGuestPath(std::string_view path) {
       }
       return location;
     }
+  }
+  // Content on the hard drive, as XamContentResolve names it (warden_content_path.h):
+  // \Device\Harddisk0\Partition1\Content\<xuid>\<title>\<type>\<package>\... is the
+  // package's folder in files/content/<type>/, through a volume for the type.
+  if (const auto content = content_path::ParseHdd(path)) {
+    const char* files = std::getenv("WARDEN_FILES_DIR");
+    if (!files) {
+      return std::nullopt;
+    }
+    GuestLocation location;
+    location.volume = fmt::format("|content{:08x}", content->type);  // '|': no title's root
+    {
+      std::lock_guard<std::mutex> lock(g_mounts_mutex);
+      g_mounts.try_emplace(location.volume, fmt::format("{}/content/{:08X}", files, content->type));
+    }
+    if (!content->name.empty()) {
+      location.components.push_back(content->name);
+    }
+    location.components.insert(location.components.end(), content->rest.begin(),
+                               content->rest.end());
+    return location;
   }
   // A mounted content root: "<root>:" before the first separator.
   const size_t colon = path.find(':');
@@ -886,6 +911,14 @@ void MountContentRoot(const std::string& root, const std::string& host_directory
     g_mounts[name] = host_directory;
   }
   XELOGI("content root {}: is {}", name, host_directory);
+}
+
+bool IsContentRootMounted(const std::string& root) {
+  std::string name = Lower(root);
+  while (!name.empty() && name.back() == ':') {
+    name.pop_back();
+  }
+  return MountedFolder(name).has_value();
 }
 
 void UnmountContentRoot(const std::string& root) {

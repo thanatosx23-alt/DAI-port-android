@@ -77,8 +77,18 @@ while no translated code exists:
     (`tools/dlc_host.cc`) installs a synthetic install disc. The app's install row still
     passes Origins' title: wiring the app for Inquisition is Phase 4's.
   - **To confirm in Phase 2:** that the title reaches the packages through XAM content
-    calls, and that it goes on when the device calls are refused. `XamContentResolve`,
-    still missing, is a candidate for the first.
+    calls, and that it goes on when the device calls are refused.
+  - **`XamContentResolve` (done).** It returns the package's hard-drive path in
+    Xenia's layout (`\Device\Harddisk0\Partition1\Content\<xuid>\<title>\<type>\<name>`),
+    which the title then opens itself. `warden_fs.cc` now maps that path onto
+    `files/content/<type>/<name>`.
+    - **Root names:** with one, the root is mounted at the package's own folder and the
+      path is returned as `<root>:`. (Xenia mounts the root at the whole partition
+      instead.)
+    - **Tests:** `warden_content_path.cc` builds and parses the path and checks package
+      names. It is tested by `test_content_paths` (`tools/content_path_host.cc`), and
+      every mutation tried is caught. The call and the file-system change are
+      syntax-checked only.
 - **Structured exception handling (`__C_specific_handler`, 169 functions): measuring
   first.**
   - **What the runtime does now:** it never dispatches a guest exception.
@@ -130,6 +140,8 @@ while no translated code exists:
   the guest. Arguments sit in 64-bit slots, as Xenia reads them: from the first variadic
   register, then from the stack at r1 + 0x50 + 8(n − 8). A va_list is read as a list
   of 8-byte slots. The binding is syntax-checked only.
+  - **How the glue is syntax-checked:** against stub headers and the fmt library, so
+    every log line's format string is type-checked too.
   - **Where it differs from MSVC:** `%a` follows the host's library, which trims
     trailing zeros where MSVC prints 13 hex digits.
 - **The Rtl string and compare routines (done, host-tested).** Nine were missing:

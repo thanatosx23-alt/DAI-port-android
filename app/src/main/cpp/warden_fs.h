@@ -37,6 +37,7 @@ void SetSkipIntroLogos(bool skip);
 // folder they were opened in.
 void MountContentRoot(const std::string& root, const std::string& host_directory);
 void UnmountContentRoot(const std::string& root);
+bool IsContentRootMounted(const std::string& root);
 
 }  // namespace warden
 

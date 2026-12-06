@@ -539,6 +539,7 @@ add_library(warden SHARED
     warden_format.cc
     warden_rtl_strings.cc
     warden_pool.cc
+    warden_content_path.cc
     warden_objects.cc
     warden_fs.cc
     warden_glyphs.cc

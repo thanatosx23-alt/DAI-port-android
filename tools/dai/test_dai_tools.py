@@ -662,6 +662,20 @@ def build_pool_host():
     return exe
 
 
+def build_content_path_host():
+    """tools/content_path_host.cc with the app's content package paths (cached)."""
+    cpp = xexlib.ROOT / "app" / "src" / "main" / "cpp"
+    exe = xexlib.BUILD / "content_path_host"
+    sources = [xexlib.ROOT / "tools" / "content_path_host.cc", cpp / "warden_content_path.cc"]
+    if not exe.is_file() or exe.stat().st_mtime < max(x.stat().st_mtime for x in sources + [cpp / "warden_content_path.h"]):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        r = subprocess.run([compiler, "-std=c++17", "-O1", "-Wall", "-I", str(cpp), "-o", str(exe)]
+                           + [str(x) for x in sources], capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError(r.stderr[-4000:])
+    return exe
+
+
 # ------------------------------------------------------------------ the tests
 
 class DaiTools(unittest.TestCase):
@@ -1141,6 +1155,58 @@ class DaiTools(unittest.TestCase):
             peak, grown = int(words[3], 16), int(words[4], 16)
             # fragmentation: never more than twice the peak taken from the heap
             self.assertLessEqual(grown, 2 * peak + 0x40000, line)
+
+    def test_content_paths(self):
+        """Content package paths (warden_content_path.cc): the hard-drive path
+        XamContentResolve gives (Xenia's layout: the XUID for saves only), parsed back to
+        type, package and the rest (either separator, any case), malformed
+        paths refused; package names a folder can have."""
+        bs = "\\"
+        dev = bs.join(["", "Device", "Harddisk0", "Partition1", "Content"])
+        pkg = "0123456789ABCDEF0123456789ABCDEF01234567"
+        cases = [
+            ("path B13EBABEBABEBABE 45410997 2 " + pkg,
+             "path " + bs.join([dev, "0000000000000000", "45410997", "00000002", pkg])),
+            ("path B13EBABEBABEBABE 45410997 1 Save01",
+             "path " + bs.join([dev, "B13EBABEBABEBABE", "45410997", "00000001", "Save01"])),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997", "00000002", pkg, "Data", "a.sb"]),
+             "parse 00000002 %s Data|a.sb" % pkg),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997", "00000002", pkg]),
+             "parse 00000002 %s -" % pkg),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997", "0000000a"]),
+             "parse 0000000A - -"),
+            ("parse " + dev.lower() + "/b13ebabebabebabe/45410997/00000001/s//x/",
+             "parse 00000001 s x"),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997"]), "parse none"),
+            ("parse " + "/".join([dev.replace(bs, "/"), "0" * 16, "45410997", "00000003"]),
+             "parse 00000003 - -"),
+            ("parse " + dev + "0" * 16 + bs + "45410997" + bs + "00000002", "parse none"),
+            ("parse " + bs.join([dev, "000000000000000", "45410997", "00000002"]), "parse none"),
+            ("parse " + bs.join([dev, "0000000000000000", "4541099", "00000002"]), "parse none"),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997", "0000002"]), "parse none"),
+            ("parse " + bs.join([dev, "000000000000000G", "45410997", "00000002"]), "parse none"),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997", "00000002", pkg, ".."]), "parse none"),
+            ("parse " + bs.join([dev, "0000000000000000", "45410997", "00000002", "."]), "parse none"),
+            ("parse " + dev + "s" + bs + "0000000000000000" + bs + "45410997" + bs + "00000002", "parse none"),
+            ("parse " + bs.join(["", "Device", "Harddisk0", "Partition0", "Content", "0" * 16, "45410997", "00000002"]),
+             "parse none"),
+            ("parse D:" + bs + "content", "parse none"),
+            ("name " + b"Save01".hex(), "name Save01"),
+            ("name " + (b"x" * 42).hex(), "name " + "x" * 42),
+            ("name " + b"a/b".hex(), "name none"),
+            ("name " + b"a:b".hex(), "name none"),
+            ("name " + b"a\x1fb".hex(), "name none"),
+            ("name " + b"a\x7fb".hex(), "name none"),
+            ("name " + b"..".hex(), "name none"),
+            ("name " + b".".hex(), "name none"),
+            ("name ", "name none"),
+            ("name " + b"..a".hex(), "name ..a"),
+        ]
+        r = subprocess.run([str(build_content_path_host())],
+                           input="\n".join(c for c, _ in cases) + "\n",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [e for _, e in cases])
 
     def test_install_disc_packages(self):
         """Inquisition's install disc (warden_dlc.cc): the packages under

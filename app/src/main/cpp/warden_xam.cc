@@ -28,11 +28,13 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <optional>
 
 #include <zlib.h>
 
 #include "ppc_recomp_shared.h"
 #include "warden_autosave.h"
+#include "warden_content_path.h"
 #include "warden_fs.h"
 #include "warden_guest.h"
 #include "warden_guest_registers.h"
@@ -40,6 +42,7 @@
 #include "warden_lifecycle.h"
 #include "warden_objects.h"
 #include "warden_threads.h"
+#include "warden_title.h"
 #include "xenia/base/logging.h"
 
 namespace {
@@ -797,6 +800,69 @@ PPC_FUNC(__imp__XamContentCreateEx) {
                                        " .backup"
                                      : ", written aside until closed")
                           : "");
+  FinishContent(ctx, base, overlapped, result);
+}
+
+// DWORD XamContentResolve(DWORD user, XCONTENT_DATA* data, LPSTR path, DWORD path_size,
+//                         BOOL create_directory, LPCSTR root_name, XOVERLAPPED* overlapped)
+//
+// The path of a content package, which the title then opens itself - the likely way
+// Inquisition reaches the install disc's packages (installed by warden_dlc.cc into
+// files/content/00000002/<content ID>). Xenia's layout (warden_content_path.h):
+// \Device\Harddisk0\Partition1\Content\<xuid>\<title>\<type>\<name>, which warden_fs.cc
+// maps back onto the package's folder. Every device is the hard drive here: the disc's
+// packages were installed to it.
+//
+// With a root name, Xenia mounts the root at the partition and returns the path through
+// it; here the root is mounted at the package's own folder and the path is "<root>:",
+// which the title extends with its file names the same way. (A root already mounted is
+// replaced, as XamContentCreateEx's are, and ERROR_ALREADY_EXISTS returned with the path,
+// as Xenia does.)
+PPC_FUNC(__imp__XamContentResolve) {
+  const uint32_t user = ctx.r3.u32;
+  const uint32_t data = ctx.r4.u32;
+  const uint32_t path_out = ctx.r5.u32;
+  const uint32_t path_size = ctx.r6.u32;
+  const bool create_directory = (ctx.r7.u32 & 0xFF) != 0;
+  const std::string root = RootName(base, ctx.r8.u32);
+  const uint32_t overlapped = ctx.r9.u32;
+  const auto name = data ? warden::content_path::PackageName(base + data + 0x108)
+                         : std::optional<std::string>();
+  const uint32_t content_type = data ? PPC_LOAD_U32(data + 4) : 0;
+  const std::string type_folder = ContentTypeFolder(content_type);
+  if (!name || !path_out || !path_size || type_folder.empty()) {
+    XELOGW("[{}] XamContentResolve(user {}, data {:08X}): no usable content name",
+           warden::CurrentGuestThreadName(), user, data);
+    FinishContent(ctx, base, overlapped, kErrorInvalidParameter);
+    return;
+  }
+  const std::string folder = type_folder + "/" + *name;
+  if (create_directory && !MakeFolders(folder)) {
+    XELOGW("XamContentResolve: could not make {} ({})", folder, strerror(errno));
+  }
+  uint32_t result = kErrorSuccess;
+  std::string path;
+  if (!root.empty()) {
+    if (warden::IsContentRootMounted(root)) {
+      result = kErrorAlreadyExists;
+    }
+    warden::MountContentRoot(root, folder);
+    path = root + ":";
+  } else {
+    path = warden::content_path::HddPath(kUserXuid, warden::kInquisitionTitleId, content_type,
+                                         *name);
+  }
+  const uint32_t n = std::min<uint32_t>(uint32_t(path.size()), path_size - 1);
+  for (uint32_t i = 0; i < n; ++i) {
+    PPC_STORE_U8(path_out + i, uint8_t(path[i]));
+  }
+  PPC_STORE_U8(path_out + n, 0);
+  struct stat st;
+  const bool exists = stat(folder.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+  XELOGI("[{}] XamContentResolve(user {}, type {:08X}, \"{}\"{}) -> \"{}\" ({}{})",
+         warden::CurrentGuestThreadName(), user, content_type, *name,
+         root.empty() ? "" : ", root \"" + root + ":\"", path, result,
+         exists ? "" : ", not installed");
   FinishContent(ctx, base, overlapped, result);
 }
 
