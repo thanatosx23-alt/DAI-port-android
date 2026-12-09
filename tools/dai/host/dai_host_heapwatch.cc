@@ -497,3 +497,73 @@ PPC_FUNC(DA3_Main_sub_83543C50) {
   }
   if (l.serial) run.serial.unlock();
 }
+
+// ---------------------------------------------------------------- copies
+//
+// Run 24: resource-name text was copied over live chunk headers. With
+// DAI_HOST_HEAPCHECK=2 the CRT's memcpy (844F0830) and memmove (844F0D60) check
+// their destination against the live chunks: a copy that runs past the end of the
+// chunk it starts in, or across a live chunk's header, is reported with its call
+// chain and the start of what it copied.
+
+DAI_HEAP_FN(844F0830);
+DAI_HEAP_FN(844F0D60);
+
+namespace {
+
+bool CopyCheckOn() {
+  static const bool on = [] {
+    const char* c = getenv("DAI_HOST_HEAPCHECK");
+    return c && atoi(c) >= 2;
+  }();
+  return on;
+}
+
+void CheckCopy(PPCContext& ctx, uint8_t* base, const char* what) {
+  const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
+  if (!n || dst < 0x40000000u || dst >= 0x80000000u) return;
+  Watch& w = W();
+  std::lock_guard<std::mutex> lock(w.mutex);
+  if (w.live.empty()) return;
+  const uint64_t end = uint64_t(dst) + n;
+  uint32_t chunk = 0, usable_end = 0, header = 0;
+  auto above = w.live.upper_bound(dst);
+  if (above != w.live.begin()) {
+    auto in = std::prev(above);
+    const uint32_t limit = in->first + in->second.size - 4;
+    if (dst >= in->first && dst < limit && end > limit) {
+      chunk = in->first;
+      usable_end = limit;
+    }
+  }
+  if (!chunk && above != w.live.end() && dst < above->first - 4 && end > above->first - 4) {
+    header = above->first;
+  }
+  if (!chunk && !header) return;
+  if (w.reports >= w.max_reports) return;
+  ++w.reports;
+  Chain c = Capture(ctx, base);
+  if (chunk) {
+    fprintf(stderr, "dai_host: heapwatch OVERFLOW %s %08X <- %08X, %X bytes: runs %X bytes past "
+            "live chunk %08X (usable to %08X)\n", what, dst, src, n, uint32_t(end - usable_end),
+            chunk, usable_end);
+    PrintChain("chunk allocated by", w.live[chunk].by);
+  } else {
+    fprintf(stderr, "dai_host: heapwatch OVERFLOW %s %08X <- %08X, %X bytes: covers the header of "
+            "live chunk %08X\n", what, dst, src, n, header);
+  }
+  PrintChain("copy by", c);
+  if (src >= 0x10000 && src < 0xF0000000u) DumpBytes(base, src, n < 48 ? ((n + 3) & ~3u) : 48);
+}
+
+}  // namespace
+
+PPC_FUNC(DA3_Main_sub_844F0830) {
+  if (CopyCheckOn()) CheckCopy(ctx, base, "memcpy");
+  __imp__DA3_Main_sub_844F0830(ctx, base);
+}
+
+PPC_FUNC(DA3_Main_sub_844F0D60) {
+  if (CopyCheckOn()) CheckCopy(ctx, base, "memmove");
+  __imp__DA3_Main_sub_844F0D60(ctx, base);
+}
