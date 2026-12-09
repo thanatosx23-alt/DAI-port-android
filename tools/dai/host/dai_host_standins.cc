@@ -9,6 +9,7 @@
 #include <string>
 #include <chrono>
 #include <thread>
+#include <vector>
 #include <dirent.h>
 #include <pthread.h>
 #include <signal.h>
@@ -185,6 +186,51 @@ extern "C" [[noreturn]] void dai_host_bad_indirect(uint32_t target, uint32_t lr)
   // context in place), the words around the likely object pointers, and the guest
   // stack's saved return addresses: enough to name the object and its callers.
   dai_host_print_guest_context(warden::CurrentGuestContext(), "");
+  // The raw guest stack (2 KB above r1), then 64 bytes at every distinct word in it
+  // that looks like a heap or .data pointer: the callers' saved registers are in
+  // there, so the objects they were working on can be named after the fact.
+  if (PPCContext* c = warden::CurrentGuestContext()) {
+    uint8_t* gbase = warden::GuestMemoryBase();
+    const uint32_t sp = c->r1.u32 & ~15u;
+    auto load = [&](uint32_t at) {
+      const uint8_t* p = gbase + at;
+      return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+    };
+    if (gbase && sp >= 0x10000 && sp < 0x7FFF0000u) {
+      std::vector<uint32_t> pointers;
+      for (uint32_t row = 0; row < 0x800; row += 32) {
+        fprintf(stderr, "dai_host: stackdump %08X:", sp + row);
+        for (uint32_t i = 0; i < 32; i += 4) {
+          const uint32_t w = load(sp + row + i);
+          fprintf(stderr, " %08X", w);
+          const bool heap = w >= 0x40000000u && w < 0x7FFF0000u;
+          const bool data = w >= 0x84BB0000u && w < 0x84E46D90u;
+          if ((heap || data) && pointers.size() < 160 &&
+              std::find(pointers.begin(), pointers.end(), w & ~3u) == pointers.end()) {
+            pointers.push_back(w & ~3u);
+          }
+        }
+        fprintf(stderr, "\n");
+      }
+      // Two levels: the stack's pointers, then the pointers in what they point at.
+      const size_t first_level = pointers.size();
+      for (size_t n = 0; n < pointers.size(); ++n) {
+        const uint32_t at = pointers[n];
+        fprintf(stderr, "dai_host: memdump %08X:", at);
+        for (uint32_t i = 0; i < 64; i += 4) {
+          const uint32_t w = load(at + i);
+          fprintf(stderr, " %08X", w);
+          const bool heap = w >= 0x40000000u && w < 0x7FFF0000u;
+          const bool data = w >= 0x84BB0000u && w < 0x84E46D90u;
+          if (n < first_level && (heap || data) && pointers.size() < 600 &&
+              std::find(pointers.begin(), pointers.end(), w & ~3u) == pointers.end()) {
+            pointers.push_back(w & ~3u);
+          }
+        }
+        fprintf(stderr, "\n");
+      }
+    }
+  }
   dai_host_dump();
   warden::LogGuestTraceNow("bad indirect call");
   xe::FlushLog();
