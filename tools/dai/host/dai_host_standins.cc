@@ -42,24 +42,26 @@ uint64_t GetFeatureFlags() { return 0; }
 extern "C" uint32_t warden_frame_generation_count() { return 0; }
 extern "C" bool warden_frame_generation_presents() { return false; }
 
-// DAI_HOST_DUMP=<hex address>:<hex size>:<file>: that much guest memory, written out
-// when the program stops (a bad indirect call, or the time given is up).
+// DAI_HOST_DUMP=<hex address>:<hex size>:<file>[,...]: that much guest memory, written
+// out when the program stops (a bad indirect call, or the time given is up).
 extern "C" void dai_host_dump() {
   const char* spec = getenv("DAI_HOST_DUMP");
   uint8_t* base = warden::GuestMemoryBase();
   if (!spec || !base) {
     return;
   }
-  unsigned address = 0, size = 0;
-  char path[512] = {};
-  if (sscanf(spec, "%x:%x:%511s", &address, &size, path) != 3) {
-    fprintf(stderr, "dai_host: DAI_HOST_DUMP is <hex address>:<hex size>:<file>\n");
-    return;
-  }
-  if (FILE* file = fopen(path, "wb")) {
-    fwrite(base + address, 1, size, file);
-    fclose(file);
-    fprintf(stderr, "dai_host: %X bytes at %08X written to %s\n", size, address, path);
+  for (const char* item = spec; item && *item; item = strchr(item, ',') ? strchr(item, ',') + 1 : nullptr) {
+    unsigned address = 0, size = 0;
+    char path[512] = {};
+    if (sscanf(item, "%x:%x:%511[^,]", &address, &size, path) != 3) {
+      fprintf(stderr, "dai_host: DAI_HOST_DUMP is <hex address>:<hex size>:<file>[,...]\n");
+      return;
+    }
+    if (FILE* file = fopen(path, "wb")) {
+      fwrite(base + address, 1, size, file);
+      fclose(file);
+      fprintf(stderr, "dai_host: %X bytes at %08X written to %s\n", size, address, path);
+    }
   }
 }
 

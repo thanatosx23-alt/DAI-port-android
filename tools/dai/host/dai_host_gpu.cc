@@ -157,6 +157,10 @@ bool DaiHostGpuStart(xe::Memory& memory) {
   // (lavapipe in the cloud, the GPU's driver under WSL) and presents nothing.
   const char* mode = getenv("DAI_HOST_GPU");
   if (mode && strcmp(mode, "vulkan") == 0) {
+    // DA3.Main starts some jobs from the GPU: a draw memexports into the job's start
+    // word, which the CPU's job system polls (e.g. lightTileSetup, whose command buffer
+    // the GPU then waits for). So memexported data must reach guest memory.
+    xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
     auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
     const xe::X_STATUS status = graphics->Setup(&memory, nullptr, false);
     if (status != 0) {

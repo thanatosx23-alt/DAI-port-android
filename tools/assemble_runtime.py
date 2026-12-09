@@ -6830,6 +6830,81 @@ EDITS = [
      "      fmt::format(\"{:08X}.vk.bin\", shader_storage_title_id_);\n",
      "      fmt::format(\"{:08X}{}.vk.bin\", shader_storage_title_id_,\n"
      "                  warden_vulkan_cache_suffix());  // DAO/Warden (PLAN 9.23): one a driver\n"),
+    # DAI (Phase 2 host): the memexport readback copied each export stream's whole
+    # range back over guest memory. A stream's range is its declared extent (e.g. 512
+    # KB over DA3.Main's job pool for a one-dword job-start export), so every byte the
+    # shader did not write went back as it was when uploaded, undoing whatever the
+    # CPU had written since: the job system's records were overwritten and it called
+    # through a null pointer. The ranges are now copied before the draw as well, and
+    # only the dwords the draw changed are written to guest memory.
+    (VCP_C, "DAI: memexport readback - the ranges as they were before the draw",
+     "  // Insert the shared memory barrier if needed.\n",
+     "  // DAI: memexport readback - the export ranges as they are before the draw, in\n"
+     "  // the first half of the readback buffer (the draw's result goes in the second),\n"
+     "  // so that only the dwords the draw changed are written back.\n"
+     "  if (GetGPUSetting(GPUSetting::ReadbackMemexport) && !memexport_ranges_.empty()) {\n"
+     "    uint32_t dai_total = 0;\n"
+     "    for (const draw_util::MemExportRange& dai_range : memexport_ranges_) {\n"
+     "      dai_total += dai_range.size_bytes;\n"
+     "    }\n"
+     "    VkBuffer dai_buffer = dai_total ? RequestReadbackBuffer(dai_total * 2) : VK_NULL_HANDLE;\n"
+     "    if (dai_buffer != VK_NULL_HANDLE) {\n"
+     "      shared_memory_->Use(VulkanSharedMemory::Usage::kRead);\n"
+     "      SubmitBarriers(true);\n"
+     "      uint32_t dai_offset = 0;\n"
+     "      for (const draw_util::MemExportRange& dai_range : memexport_ranges_) {\n"
+     "        VkBufferCopy dai_copy = {};\n"
+     "        dai_copy.srcOffset = VkDeviceSize(dai_range.base_address_dwords) << 2;\n"
+     "        dai_copy.dstOffset = dai_offset;\n"
+     "        dai_copy.size = dai_range.size_bytes;\n"
+     "        deferred_command_buffer_.CmdVkCopyBuffer(shared_memory_->buffer(), dai_buffer,\n"
+     "                                                 1, &dai_copy);\n"
+     "        dai_offset += dai_range.size_bytes;\n"
+     "      }\n"
+     "    }\n"
+     "  }\n"
+     "\n"
+     "  // Insert the shared memory barrier if needed.\n"),
+    (VCP_C, "DAI: memexport readback - the draw's result after the copy from before it",
+     "      VkBuffer readback_buffer = RequestReadbackBuffer(memexport_total_size);\n",
+     "      VkBuffer readback_buffer = RequestReadbackBuffer(memexport_total_size * 2);\n"),
+    (VCP_C, "DAI: memexport readback - copied after the before-draw copy",
+     "          copy_region.dstOffset = readback_buffer_offset;\n",
+     "          copy_region.dstOffset = memexport_total_size + readback_buffer_offset;\n"),
+    (VCP_C, "DAI: memexport readback - only the dwords the draw changed reach guest memory",
+     "          if (dfn.vkMapMemory(device, memexport_readback_buffer_memory_, 0,\n"
+     "                              memexport_total_size, 0,\n"
+     "                              &mapped_data) == VK_SUCCESS) {\n"
+     "            if (mapped_data) {\n"
+     "              const uint8_t* readback_bytes =\n"
+     "                  static_cast<const uint8_t*>(mapped_data);\n"
+     "              for (const draw_util::MemExportRange& memexport_range :\n"
+     "                   memexport_ranges_) {\n"
+     "                std::memcpy(memory_->TranslatePhysical(\n"
+     "                                memexport_range.base_address_dwords << 2),\n"
+     "                            readback_bytes, memexport_range.size_bytes);\n"
+     "                readback_bytes += memexport_range.size_bytes;\n"
+     "              }\n",
+     "          if (dfn.vkMapMemory(device, memexport_readback_buffer_memory_, 0,\n"
+     "                              VkDeviceSize(memexport_total_size) * 2, 0,\n"
+     "                              &mapped_data) == VK_SUCCESS) {\n"
+     "            if (mapped_data) {\n"
+     "              // DAI: the dwords that differ from the copy made before the draw.\n"
+     "              const uint32_t* dai_before = static_cast<const uint32_t*>(mapped_data);\n"
+     "              const uint32_t* dai_after = dai_before + memexport_total_size / 4;\n"
+     "              for (const draw_util::MemExportRange& memexport_range :\n"
+     "                   memexport_ranges_) {\n"
+     "                auto* dai_guest = reinterpret_cast<uint32_t*>(memory_->TranslatePhysical(\n"
+     "                    memexport_range.base_address_dwords << 2));\n"
+     "                const uint32_t dai_dwords = memexport_range.size_bytes / 4;\n"
+     "                for (uint32_t i = 0; i < dai_dwords; ++i) {\n"
+     "                  if (dai_after[i] != dai_before[i]) {\n"
+     "                    dai_guest[i] = dai_after[i];\n"
+     "                  }\n"
+     "                }\n"
+     "                dai_before += dai_dwords;\n"
+     "                dai_after += dai_dwords;\n"
+     "              }\n"),
 ]
 
 
