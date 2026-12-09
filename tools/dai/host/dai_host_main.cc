@@ -147,6 +147,20 @@ int main(int argc, char** argv) {
   if (game_dir.empty()) {
     return Usage();
   }
+  // The GPU's write watch protects guest pages one at a time in three views, and each
+  // splits the kernel's mappings; Vulkan mode reached the default vm.max_map_count
+  // (65530) within minutes. Raised when the host runs as root (the cloud, WSL); the
+  // runtime also copes when it is not (warden_memory.cc).
+  if (FILE* limit = fopen("/proc/sys/vm/max_map_count", "r+")) {
+    long current = 0;
+    if (fscanf(limit, "%ld", &current) == 1 && current < 1048576) {
+      rewind(limit);
+      const bool raised = fprintf(limit, "1048576\n") > 0 && fflush(limit) == 0;
+      fprintf(stderr, "dai_host: vm.max_map_count %ld%s\n", current,
+              raised ? ", raised to 1048576" : " (could not raise it)");
+    }
+    fclose(limit);
+  }
   std::string mkdir = "mkdir -p '" + files_dir + "/override'";
   if (system(mkdir.c_str()) != 0) {
     fprintf(stderr, "dai_host: cannot make %s\n", files_dir.c_str());
