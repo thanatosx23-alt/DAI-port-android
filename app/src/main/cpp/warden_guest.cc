@@ -296,7 +296,11 @@ uint32_t GuestTlsDataSize() { return g_tls_data_size; }
 uint32_t AllocateGuestThreadBlock() {
   uint32_t block = 0;
   uint32_t got = 0;
-  if (AllocateGuestMemory(0, kThreadBlockSize, 0x1000, block, got) != 0 || !block) {
+  // 64 KB aligned, so the PCR's address has bit 15 clear, as every console PCR does:
+  // the kernel and titles mask interrupts with "mtmsrd r13,1", which copies r13's
+  // bit 15 into MSR[EE]. A PCR at xxxx8000-xxxxF000 turned that into "enable", so
+  // those threads' interrupt-masked sections were never exclusive (DAI Phase 2).
+  if (AllocateGuestMemory(0, kThreadBlockSize, 0x10000, block, got) != 0 || !block) {
     return 0;
   }
   if (uint8_t* base = GuestMemoryBase()) {

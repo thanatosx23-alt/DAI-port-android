@@ -105,6 +105,12 @@ void DispatchInterrupt(uint32_t callback, uint32_t user_data, uint32_t source,
   }
   ctx->r3.u64 = source;
   ctx->r4.u64 = user_data;
+#ifdef DAI_INTERRUPT_MASKING
+  // An interrupt cannot reach a core whose running thread has cleared MSR[EE]: wait
+  // for that core's lock (PPCSetMsr, "DAI interrupt masking" in ppc_context.h), or the
+  // callback edits the per-core state that section is in the middle of.
+  std::lock_guard<std::recursive_mutex> core_lock(PPCCoreLock(base[pcr + kPcrCurrentCpu]));
+#endif
   function(*ctx, base);
 }
 

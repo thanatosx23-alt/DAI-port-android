@@ -56,6 +56,7 @@ extern PPCFuncMapping PPCFuncMappings_Engine_BuildInfo[] __attribute__((weak));
   } while (0)
 
 extern "C" void dai_host_dump();
+extern "C" void dai_host_snapshot();
 bool DaiHostGpuStart(xe::Memory& memory);  // dai_host_gpu.cc
 
 namespace {
@@ -229,6 +230,7 @@ int main(int argc, char** argv) {
   }
   HOST_LOG("host: {} after the entry point started",
          g_entry_returned ? "the entry point returned" : "time is up");
+  dai_host_snapshot();
   dai_host_dump();
   Finish(0);
   // The title's threads never return; leave without running destructors under them.

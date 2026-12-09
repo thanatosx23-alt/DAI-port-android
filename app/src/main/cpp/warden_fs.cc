@@ -1023,7 +1023,14 @@ PPC_FUNC(__imp__NtOpenFile) {
 // Nine arguments: the ninth, the options, is on the stack at r1 + 0x54. The title's
 // CreateDirectory wrapper (sub_82AB4368) passes disposition 2 - FILE_CREATE - and
 // directory options; a disc refuses that, which the title tolerates.
+// A host build's hook, called on each NtCreateFile from a guest thread (weak: the app
+// has none). dai_host uses it to run self-tests once the title's modules are loaded.
+extern "C" __attribute__((weak)) void dai_host_on_create_file(PPCContext& ctx, uint8_t* base);
+
 PPC_FUNC(__imp__NtCreateFile) {
+  if (dai_host_on_create_file) {
+    dai_host_on_create_file(ctx, base);
+  }
   OpenFile(ctx, base, "NtCreateFile", ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
            ctx.r10.u32, PPC_LOAD_U32(ctx.r1.u32 + 0x54));
 }
