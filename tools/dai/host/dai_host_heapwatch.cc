@@ -224,6 +224,14 @@ void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t
   Watch& w = W();
   if (!p || (!w.check && w.ranges.empty())) return;
   const uint32_t size = ChunkSize(base, p);
+  if ((p & 7) && w.check && strcmp(how, "alloc") != 0) {
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1) < 40) {
+      fprintf(stderr, "dai_host: heapwatch MISALIGNED %s heap %08X -> %08X: request %X\n", how,
+              heap, p, request);
+      PrintChain("by", Capture(ctx, base));
+    }
+  }
   std::lock_guard<std::mutex> lock(w.mutex);
   ++w.allocs;
   if (InRanges(w, p, size)) {
@@ -260,15 +268,29 @@ void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t
 
 // void* alloc_small(mspace, size, flags)
 PPC_FUNC(DA3_Main_sub_84357670) {
-  const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32;
+  const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32, a5 = ctx.r5.u32;
   __imp__DA3_Main_sub_84357670(ctx, base);
+  if ((ctx.r3.u32 & 7) && W().check) {
+    fprintf(stderr, "dai_host: heapwatch MISALIGNED alloc_small heap %08X -> %08X: size %X flags %X\n",
+            heap, ctx.r3.u32, request, a5);
+    PrintChain("by", Capture(ctx, base));
+  }
   OnAlloc(ctx, base, heap, ctx.r3.u32, request, "alloc");
 }
 
 // void* alloc(mspace, size, align, ..., flags)
 PPC_FUNC(DA3_Main_sub_843577C8) {
   const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32;
+  const uint32_t a5 = ctx.r5.u32, a6 = ctx.r6.u32, a7 = ctx.r7.u32;
   __imp__DA3_Main_sub_843577C8(ctx, base);
+  if ((ctx.r3.u32 & 7) && W().check) {
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1) < 40) {
+      fprintf(stderr, "dai_host: heapwatch MISALIGNED alloc heap %08X -> %08X: size %X align %X "
+              "offset %X flags %X\n", heap, ctx.r3.u32, request, a5, a6, a7);
+      PrintChain("by", Capture(ctx, base));
+    }
+  }
   OnAlloc(ctx, base, heap, ctx.r3.u32, request, "alloc");
 }
 
