@@ -151,7 +151,10 @@ int main(int argc, char** argv) {
   // splits the kernel's mappings; Vulkan mode reached the default vm.max_map_count
   // (65530) within minutes. Raised when the host runs as root (the cloud, WSL); the
   // runtime also copes when it is not (warden_memory.cc).
-  if (FILE* limit = fopen("/proc/sys/vm/max_map_count", "r+")) {
+  // DAI_HOST_KEEP_MAP_COUNT=1 leaves it, to exercise the runtime's own handling.
+  FILE* limit = getenv("DAI_HOST_KEEP_MAP_COUNT") ? nullptr
+                                                  : fopen("/proc/sys/vm/max_map_count", "r+");
+  if (limit) {
     long current = 0;
     if (fscanf(limit, "%ld", &current) == 1 && current < 1048576) {
       rewind(limit);
