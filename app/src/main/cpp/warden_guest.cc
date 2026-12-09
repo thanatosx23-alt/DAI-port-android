@@ -144,6 +144,9 @@ constexpr uint32_t kStackGranularity = 0x10000;
 
 // The thread's kernel structures (warden_guest.h). thread_local like the context.
 thread_local uint32_t t_pcr = 0;
+}  // namespace
+void NoteGuestThreadForPriority(uint32_t kthread);  // warden_imports_misc.cc
+namespace {
 thread_local uint32_t t_kthread = 0;
 thread_local uint32_t t_tls = 0;
 
@@ -240,6 +243,7 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   t_stack_top = stack_top;
   // msr has a default in the struct; everything else starts zero, which is what a
   // thread entered from the loader sees.
+  NoteGuestThreadForPriority(t_kthread);
   XELOGI("guest thread attached: {} (stack top {:08X}, pcr {:08X}, thread id {:X})",
          name ? name : "?", stack_top, t_pcr, thread_id);
   SetGuestTraceThreadName(name ? name : "?");
