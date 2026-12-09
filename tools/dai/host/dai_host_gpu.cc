@@ -14,6 +14,8 @@
 #include <mutex>
 #include <string>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 #include "warden_gpu.h"
 #include "warden_guest.h"
@@ -23,6 +25,7 @@
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/gpu/registers.h"
 #include "xenia/gpu/xenos.h"
+#include "xenia/gpu/vulkan/vulkan_graphics_system.h"
 #include "xenia/memory.h"
 
 namespace {
@@ -138,7 +141,7 @@ class NullGraphicsSystem : public xe::gpu::GraphicsSystem {
 };
 
 std::mutex g_mutex;
-std::unique_ptr<NullGraphicsSystem> g_graphics;
+std::unique_ptr<xe::gpu::GraphicsSystem> g_graphics;
 xe::Memory* g_memory = nullptr;
 
 }  // namespace
@@ -147,6 +150,22 @@ xe::Memory* g_memory = nullptr;
 bool DaiHostGpuStart(xe::Memory& memory) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_graphics) {
+    return true;
+  }
+  // DAI_HOST_GPU=vulkan: Xenia's Vulkan backend (warden_gpu.cc's), headless - it runs
+  // the title's shaders, resolves and memexports on whatever Vulkan device the host has
+  // (lavapipe in the cloud, the GPU's driver under WSL) and presents nothing.
+  const char* mode = getenv("DAI_HOST_GPU");
+  if (mode && strcmp(mode, "vulkan") == 0) {
+    auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
+    const xe::X_STATUS status = graphics->Setup(&memory, nullptr, false);
+    if (status != 0) {
+      XELOGE("host GPU: the Vulkan graphics system did not set up ({:08X})", uint32_t(status));
+      return false;
+    }
+    g_memory = &memory;
+    g_graphics = std::move(graphics);
+    XELOGI("host GPU: Xenia's Vulkan backend runs the title's command stream (headless)");
     return true;
   }
   auto graphics = std::make_unique<NullGraphicsSystem>();
