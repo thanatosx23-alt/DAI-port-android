@@ -8,9 +8,12 @@
 // warden_gpu.cc's Vulkan one until Phase 3 brings that to the host.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <cstdio>
 
 #include "warden_gpu.h"
 #include "warden_guest.h"
@@ -44,7 +47,16 @@ class NullCommandProcessor : public xe::gpu::CommandProcessor {
     draws_.fetch_add(1);
     return true;
   }
-  bool IssueCopy() override { return true; }
+  bool IssueCopy() override {
+    // A resolve: EDRAM to memory, which this backend does not perform. Logged with its
+    // destination, to see what the title expects to find written there.
+    const uint32_t dest = register_file_->values[xe::gpu::XE_GPU_REG_RB_COPY_DEST_BASE];
+    const uint32_t n = copies_.fetch_add(1) + 1;
+    if (n <= 16 || (n & (n - 1)) == 0 || (dest & ~0xFFFFu) == 0x0F960000u) {
+      XELOGI("host GPU: resolve {} to {:08X} (not performed)", n, dest);
+    }
+    return true;
+  }
   // A WAIT_REG_MEM that does not match at once sleeps here; its five words were just
   // read, so they sit before the reader. Each new wait (info, address, reference) is
   // logged once, to say what the stream waits on.
@@ -63,9 +75,43 @@ class NullCommandProcessor : public xe::gpu::CommandProcessor {
     if (waits_logged_ < 32 && key != last_wait_) {
       last_wait_ = key;
       ++waits_logged_;
+      const uint8_t* guest = warden::GuestMemoryBase();
       XELOGI("host GPU: WAIT_REG_MEM waits: info {:08X} {} {:08X} ref {:08X} mask {:08X} "
-             "interval {:X}", w[0], (w[0] & 0x10) ? "memory" : "register", w[1], w[2], w[3],
-             w[4]);
+             "interval {:X}; packet at guest {:08X}", w[0], (w[0] & 0x10) ? "memory" : "register",
+             w[1], w[2], w[3], w[4], uint32_t((end - 24) - guest));
+      if (w[2] == 0xFFFFFFFFu && end - reader_.buffer() >= 24 + 4 * 48) {
+        std::string words;
+        for (int i = 48; i > 0; --i) {
+          char item[12];
+          snprintf(item, sizeof item, " %08X", xe::load_and_swap<uint32_t>(end - 24 - 4 * i));
+          words += item;
+        }
+        XELOGI("host GPU: the 48 words before it:{}", words);
+      }
+    }
+    // This backend runs no shaders and performs no resolves, so a value the title
+    // expects the GPU itself to write that way (a memexport or resolve marker) never
+    // comes, and the wait would hold the stream forever. A memory wait for equality
+    // that is still unmet after 50 ms is satisfied by writing its reference value
+    // (in the packet's endian mode), and said so. Phase 3's real GPU writes it itself.
+    if ((w[0] & 0x10) && (w[0] & 7) == 3) {
+      const auto now = std::chrono::steady_clock::now();
+      if (end != stall_packet_) {
+        stall_packet_ = end;
+        stall_since_ = now;
+      } else if (now - stall_since_ > std::chrono::milliseconds(50)) {
+        const uint32_t address = w[1] & ~uint32_t(3);
+        auto* word = reinterpret_cast<uint32_t*>(memory_->TranslatePhysical(address));
+        const uint32_t current = xe::gpu::xenos::GpuSwap(*word, xe::gpu::xenos::Endian(w[1] & 3));
+        const uint32_t wanted = (current & ~w[3]) | (w[2] & w[3]);
+        *word = xe::gpu::xenos::GpuSwap(wanted, xe::gpu::xenos::Endian(w[1] & 3));
+        const uint32_t n = ++forced_waits_;
+        if (n <= 8 || (n & (n - 1)) == 0) {
+          XELOGW("host GPU: WAIT_REG_MEM on {:08X} for {:08X} unmet for 50 ms; written by the "
+                 "null GPU ({} so far)", w[1], w[2], n);
+        }
+        stall_packet_ = nullptr;
+      }
     }
   }
 
@@ -74,7 +120,11 @@ class NullCommandProcessor : public xe::gpu::CommandProcessor {
   std::mutex wait_mutex_;
   uint64_t last_wait_ = 0;
   uint32_t waits_logged_ = 0;
+  const uint8_t* stall_packet_ = nullptr;
+  std::chrono::steady_clock::time_point stall_since_;
+  uint32_t forced_waits_ = 0;
   std::atomic<uint32_t> draws_{0};
+  std::atomic<uint32_t> copies_{0};
 };
 
 class NullGraphicsSystem : public xe::gpu::GraphicsSystem {
