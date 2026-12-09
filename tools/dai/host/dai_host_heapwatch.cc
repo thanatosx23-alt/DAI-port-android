@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
@@ -243,4 +244,102 @@ PPC_FUNC(DA3_Main_sub_84357918) {
   const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32 * ctx.r5.u32;
   __imp__DA3_Main_sub_84357918(ctx, base);
   OnAlloc(ctx, base, heap, ctx.r3.u32, request, "calloc");
+}
+
+// ---------------------------------------------------------------- bundle ops
+//
+// The level-load crash: DA3.Main destroys a bundle op (83548EA8, from the slot
+// flush 835490C8) while the loader still has it as the active op of one of its
+// priority queues (loader + prio*1536: op at +5884), then builds a new op at the
+// same address. DAI_HOST_OPWATCH=1 logs every op destroy, whether a queue still
+// holds it, and every change of a queue's active op. DAI_HOST_DEFER_OP_DESTROY=<ms>
+// makes a destroy of a still-queued op wait up to that long for the loader to let
+// go of it first.
+
+DAI_HEAP_FN(83572130);
+DAI_HEAP_FN(83548EA8);
+
+namespace {
+
+constexpr int kLoaderQueues = 16;
+constexpr uint32_t kQueueStride = 1536, kQueueOp = 5884, kQueueActive = 5876;
+
+struct OpWatch {
+  bool on = false;
+  int defer_ms = 0;
+  std::atomic<uint32_t> loader{0};
+  uint32_t last_op[kLoaderQueues] = {};
+  std::mutex mutex;
+};
+
+OpWatch& O() {
+  static OpWatch* o = [] {
+    auto* o = new OpWatch;
+    const char* v = getenv("DAI_HOST_OPWATCH");
+    o->on = v && *v && strcmp(v, "0") != 0;
+    if (const char* d = getenv("DAI_HOST_DEFER_OP_DESTROY")) o->defer_ms = atoi(d);
+    if (o->defer_ms > 0) o->on = true;
+    if (o->on) fprintf(stderr, "dai_host: opwatch on (defer %d ms)\n", o->defer_ms);
+    return o;
+  }();
+  return *o;
+}
+
+int QueueHolding(uint8_t* base, uint32_t loader, uint32_t op) {
+  if (!loader || !op) return -1;
+  for (int p = 0; p < kLoaderQueues; ++p) {
+    if (Load32(base, loader + p * kQueueStride + kQueueOp) == op) return p;
+  }
+  return -1;
+}
+
+}  // namespace
+
+// int loader_stage(loader, prio, flags)
+PPC_FUNC(DA3_Main_sub_83572130) {
+  OpWatch& o = O();
+  if (o.on) {
+    const uint32_t loader = ctx.r3.u32, prio = ctx.r4.u32;
+    o.loader.store(loader, std::memory_order_relaxed);
+    if (prio < kLoaderQueues) {
+      const uint32_t op = Load32(base, loader + prio * kQueueStride + kQueueOp);
+      std::lock_guard<std::mutex> lock(o.mutex);
+      if (op != o.last_op[prio]) {
+        o.last_op[prio] = op;
+        fprintf(stderr, "dai_host: opwatch loader %08X queue %u now runs op %08X (thread %ld)\n",
+                loader, prio, op, long(syscall(SYS_gettid)));
+      }
+    }
+  }
+  __imp__DA3_Main_sub_83572130(ctx, base);
+}
+
+// void op_destroy(allocator, op)
+PPC_FUNC(DA3_Main_sub_83548EA8) {
+  OpWatch& o = O();
+  if (o.on && ctx.r4.u32) {
+    const uint32_t op = ctx.r4.u32;
+    const uint32_t loader = o.loader.load(std::memory_order_relaxed);
+    int q = QueueHolding(base, loader, op);
+    Chain c = Capture(ctx, base);
+    fprintf(stderr, "dai_host: opwatch destroy op %08X%s", op,
+            q >= 0 ? " WHILE QUEUED" : "");
+    if (q >= 0) {
+      fprintf(stderr, " in queue %d (active %08X)", q,
+              Load32(base, loader + q * kQueueStride + kQueueActive));
+    }
+    fprintf(stderr, "\n");
+    PrintChain("by", c);
+    if (q >= 0 && o.defer_ms > 0) {
+      int waited = 0;
+      while (waited < o.defer_ms && QueueHolding(base, loader, op) >= 0) {
+        usleep(1000);
+        ++waited;
+      }
+      fprintf(stderr, "dai_host: opwatch destroy op %08X waited %d ms: %s\n", op, waited,
+              QueueHolding(base, loader, op) >= 0 ? "still queued, destroying anyway"
+                                                   : "queue let go");
+    }
+  }
+  __imp__DA3_Main_sub_83548EA8(ctx, base);
 }
