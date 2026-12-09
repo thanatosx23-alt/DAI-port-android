@@ -561,6 +561,12 @@ PPC_FUNC(__imp__KeTlsSetValue) {
     return;
   }
   PPC_STORE_U32(address, ctx.r4.u32);
+  // WARDEN_TLS_LOG=1 (a diagnostic): every KeTlsSetValue, to see per-thread pools.
+  static const bool log = getenv("WARDEN_TLS_LOG") != nullptr;
+  if (log) {
+    XELOGI("[{}] KeTlsSetValue(slot {}, {:08X}) lr {:08X}", warden::CurrentGuestThreadName(),
+           ctx.r3.u32, ctx.r4.u32, uint32_t(ctx.lr));
+  }
   ctx.r3.u64 = 1;
 }
 

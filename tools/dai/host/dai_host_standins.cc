@@ -165,6 +165,16 @@ extern "C" void dai_host_snapshot() {
   fflush(stderr);
 }
 
+// For a debugger's watchpoint commands: this thread's guest registers and stack.
+extern "C" void dai_host_print_current() {
+  char name[32] = {};
+  pthread_getname_np(pthread_self(), name, sizeof name);
+  char tag[64];
+  snprintf(tag, sizeof tag, " {%ld %s}", long(syscall(SYS_gettid)), name);
+  dai_host_print_guest_context(warden::CurrentGuestContext(), tag);
+  fflush(stderr);
+}
+
 extern "C" [[noreturn]] void dai_host_bad_indirect(uint32_t target, uint32_t lr) {
   fprintf(stderr, "dai_host: indirect call to %08X (lr %08X): no translated function there\n",
           target, lr);

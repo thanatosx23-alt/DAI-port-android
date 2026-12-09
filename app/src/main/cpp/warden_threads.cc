@@ -229,6 +229,24 @@ void RecentSyncReport(std::string& out) {
   }
 }
 
+// The object behind the current-thread pseudo-handle (-2), for NtDuplicateObject: the
+// thread ExCreateThread made, or for the boot thread and host-attached threads one
+// made on first request and kept for the thread's life. The C runtime duplicates it
+// to get a real handle and titles key per-thread state on that handle: DA3.Main's
+// scratch arenas are free while their handle word is zero, so with the duplicate
+// refused every thread took arena 0 and overwrote the others' work (DAI Phase 2).
+std::shared_ptr<KernelObject> CurrentThreadObject() {
+  if (t_thread) {
+    return t_thread;
+  }
+  static thread_local std::shared_ptr<GuestThread> own;
+  if (!own) {
+    own = std::make_shared<GuestThread>();
+    own->name = "boot";
+  }
+  return own;
+}
+
 }  // namespace warden
 
 using namespace warden;

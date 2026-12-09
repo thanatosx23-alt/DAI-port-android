@@ -30,6 +30,10 @@
 #include "warden_title_modules.h"
 #include "xenia/base/logging.h"
 
+namespace warden {
+std::shared_ptr<KernelObject> CurrentThreadObject();  // warden_threads.cc
+}  // namespace warden
+
 namespace {
 
 constexpr uint32_t kStatusSuccess = 0;
@@ -138,7 +142,16 @@ PPC_FUNC(__imp__NtDuplicateObject) {
   const uint32_t source = ctx.r3.u32;
   const uint32_t target = ctx.r4.u32;
   const uint32_t options = ctx.r5.u32;
-  auto object = warden::LookupObject(source);
+  // Pseudo-handles: -2 the current thread, -1 the current process.
+  std::shared_ptr<warden::KernelObject> object;
+  if (source == 0xFFFFFFFEu) {
+    object = warden::CurrentThreadObject();
+  } else if (source == 0xFFFFFFFFu) {
+    static const auto process = std::make_shared<warden::GuestEvent>(true, false);
+    object = process;
+  } else {
+    object = warden::LookupObject(source);
+  }
   if (!object) {
     XELOGW("[{}] NtDuplicateObject({:08X}): not a handle this runtime can duplicate",
            warden::CurrentGuestThreadName(), source);
