@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -54,7 +55,12 @@ struct Watch {
   std::vector<std::pair<uint32_t, uint32_t>> ranges;
   std::mutex mutex;
   std::map<uint32_t, Chain> freed;   // pointer -> who freed it last
-  std::map<uint32_t, uint32_t> live; // pointer -> chunk size
+  struct Live {
+    uint32_t size = 0;
+    Chain by;
+  };
+  std::map<uint32_t, Live> live;     // pointer -> chunk size, who allocated it
+  int corruptions = 0;
   int reports = 0;
   uint64_t frees = 0, allocs = 0;
 };
@@ -133,6 +139,50 @@ bool InRanges(const Watch& w, uint32_t p, uint32_t size) {
   return false;
 }
 
+void DumpBytes(uint8_t* base, uint32_t from, uint32_t count) {
+  fprintf(stderr, "dai_host: heapwatch   bytes %08X:", from);
+  for (uint32_t i = 0; i < count; i += 4) fprintf(stderr, " %08X", Load32(base, from + i));
+  fprintf(stderr, "  \"");
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint8_t ch = base[from + i];
+    fputc(ch >= 32 && ch < 127 ? ch : '.', stderr);
+  }
+  fprintf(stderr, "\"\n");
+}
+
+// A live chunk's header no longer says the size it was handed out with: something
+// wrote over it. Name the live chunk just below it (the likely overflowing buffer)
+// and who allocated both. Caller holds w.mutex.
+bool VerifyLocked(Watch& w, uint8_t* base, uint32_t p, const char* when) {
+  auto it = w.live.find(p);
+  if (it == w.live.end()) return true;
+  const uint32_t found = ChunkSize(base, p);
+  if (found == it->second.size) return true;
+  if (w.corruptions < w.max_reports) {
+    ++w.corruptions;
+    fprintf(stderr, "dai_host: heapwatch CORRUPT header of live chunk %08X (%s): size %X when "
+            "allocated, header now %08X\n", p, when, it->second.size, Load32(base, p - 4));
+    PrintChain("allocated by", it->second.by);
+    DumpBytes(base, p - 48, 64);
+    if (it != w.live.begin()) {
+      auto below = std::prev(it);
+      fprintf(stderr, "dai_host: heapwatch   live chunk below: %08X size %X (ends %08X)\n",
+              below->first, below->second.size, below->first + below->second.size - 8);
+      PrintChain("below allocated by", below->second.by);
+    }
+  }
+  w.live.erase(it);
+  return false;
+}
+
+void SweepLocked(Watch& w, uint8_t* base) {
+  std::vector<uint32_t> bad;
+  for (const auto& [p, rec] : w.live) {
+    if (ChunkSize(base, p) != rec.size) bad.push_back(p);
+  }
+  for (uint32_t p : bad) VerifyLocked(w, base, p, "sweep");
+}
+
 void OnFree(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, const char* how) {
   Watch& w = W();
   if (!p || (!w.check && w.ranges.empty())) return;
@@ -159,7 +209,13 @@ void OnFree(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, const cha
     PrintChain("now", c);
     PrintChain("before", it->second);
   }
-  w.live.erase(p);
+  auto mine = w.live.find(p);
+  if (mine != w.live.end()) {
+    const uint32_t next = p + mine->second.size;
+    if (VerifyLocked(w, base, p, "at free")) w.live.erase(p);
+    VerifyLocked(w, base, next, "next to a free");
+  }
+  if ((w.frees & 2047) == 0) SweepLocked(w, base);
   w.freed[p] = c;
 }
 
@@ -188,7 +244,16 @@ void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t
             "twice without a free seen\n", heap, p, size, how);
     PrintChain("now", c);
   }
-  w.live[p] = size;
+  // Live records inside the new block were freed by a path not wrapped here.
+  w.live.erase(w.live.upper_bound(p), w.live.lower_bound(end));
+  {
+    auto above = w.live.upper_bound(p);
+    if (above != w.live.end()) VerifyLocked(w, base, above->first, "next to an alloc");
+  }
+  Watch::Live rec;
+  rec.size = size;
+  rec.by = Capture(ctx, base);
+  w.live[p] = rec;
 }
 
 }  // namespace
@@ -237,6 +302,11 @@ PPC_FUNC(DA3_Main_sub_84357868) {
     }
   }
   if (p && p != old) OnAlloc(ctx, base, heap, p, request, "realloc");
+  if (p && p == old && w.check) {
+    std::lock_guard<std::mutex> lock(w.mutex);
+    auto it = w.live.find(p);
+    if (it != w.live.end()) it->second.size = ChunkSize(base, p);
+  }
 }
 
 // void* calloc(mspace, n, size, ...)
