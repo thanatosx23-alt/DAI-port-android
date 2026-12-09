@@ -353,3 +353,13 @@ extern "C" void dai_host_on_create_file(PPCContext& ctx, uint8_t* base) {
               ? " - MATCHES" : " - WRONG");
   fflush(stderr);
 }
+
+// The real XMA decoder needs FFmpeg's xmaframes codec, which the host build leaves out
+// (warden_xma_real.cc): no decoder, so warden_xma.cc's silent pass runs instead.
+namespace warden::xma {
+class RealDecoder;
+RealDecoder* CreateRealDecoder(uint8_t*) { return nullptr; }
+void DestroyRealDecoder(RealDecoder*) {}
+void RunRealPass(RealDecoder*, uint32_t, uint32_t, uint32_t, uint32_t) {}
+void ResetRealDecoder(RealDecoder*) {}
+}  // namespace warden::xma
