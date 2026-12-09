@@ -413,3 +413,87 @@ PPC_FUNC(DA3_Main_sub_83548EA8) {
   }
   __imp__DA3_Main_sub_83548EA8(ctx, base);
 }
+
+// ---------------------------------------------------------------- loader runs
+//
+// Run 23: two job threads freed the same loader data through the same stage
+// functions, as if the loader's state machine (83543C50, run by the loader job
+// 83543D68 or inline by 83544140) ran twice at once on one loader. With
+// DAI_HOST_OPWATCH=1 a second entry while one is in progress is reported with both
+// call chains; DAI_HOST_LOADER_SERIAL=1 also makes the second one wait its turn.
+
+DAI_HEAP_FN(83543C50);
+
+namespace {
+
+struct LoaderRun {
+  std::recursive_mutex serial;
+  std::mutex state;
+  int inside = 0;
+  long thread = 0;
+  Chain entry;
+};
+
+struct LoaderRuns {
+  bool serial = false;
+  std::mutex mutex;
+  std::map<uint32_t, LoaderRun*> runs;
+  std::atomic<int> reports{0};
+  LoaderRun& For(uint32_t loader) {
+    std::lock_guard<std::mutex> lock(mutex);
+    auto& r = runs[loader];
+    if (!r) r = new LoaderRun;
+    return *r;
+  }
+};
+
+LoaderRuns& L() {
+  static LoaderRuns* l = [] {
+    auto* l = new LoaderRuns;
+    const char* s = getenv("DAI_HOST_LOADER_SERIAL");
+    l->serial = s && *s && strcmp(s, "0") != 0;
+    if (l->serial) fprintf(stderr, "dai_host: loader state machine runs one at a time per loader\n");
+    return l;
+  }();
+  return *l;
+}
+
+}  // namespace
+
+// void loader_run(loader, budget)
+PPC_FUNC(DA3_Main_sub_83543C50) {
+  OpWatch& o = O();
+  LoaderRuns& l = L();
+  if (!o.on && !l.serial) {
+    __imp__DA3_Main_sub_83543C50(ctx, base);
+    return;
+  }
+  const uint32_t loader = ctx.r3.u32;
+  LoaderRun& run = l.For(loader);
+  const long me = long(syscall(SYS_gettid));
+  Chain c = Capture(ctx, base);
+  {
+    std::lock_guard<std::mutex> lock(run.state);
+    if (run.inside > 0 && l.reports.fetch_add(1) < 20) {
+      fprintf(stderr, "dai_host: opwatch LOADER RUN AGAIN loader %08X: thread %ld enters while "
+              "thread %ld is inside (%d deep)%s\n", loader, me, run.thread, run.inside,
+              run.thread == me ? " - same thread, re-entered" : "");
+      PrintChain("now", c);
+      PrintChain("inside since", run.entry);
+    }
+  }
+  if (l.serial) run.serial.lock();
+  {
+    std::lock_guard<std::mutex> lock(run.state);
+    if (run.inside++ == 0) {
+      run.thread = me;
+      run.entry = c;
+    }
+  }
+  __imp__DA3_Main_sub_83543C50(ctx, base);
+  {
+    std::lock_guard<std::mutex> lock(run.state);
+    --run.inside;
+  }
+  if (l.serial) run.serial.unlock();
+}
