@@ -1,0 +1,246 @@
+// DA3.Main's own heap (a dlmalloc-style mspace, entry points at 84357670..84357A80)
+// seen from outside, for the level-load crash: a bundle op object at a heap address
+// was used after its memory went back to the heap.
+//
+// DAI_HOST_HEAPCHECK=1 wraps the mspace's entry points. Every pointer freed through
+// them is remembered until an allocation hands it out again; a second free of it
+// before that is reported as a double free, with both freers' guest call chains. An
+// allocation that returns a pointer still live is reported too. Reports stop after
+// DAI_HOST_HEAPCHECK_MAX (default 40).
+//
+// DAI_HOST_HEAP_WATCH=<hex start>-<hex end>[,...] logs every allocation and free whose
+// block overlaps one of the ranges, with its call chain.
+//
+// The wrappers replace the generated code's weak aliases (PPC_WEAK_FUNC), so calls
+// from the game land here first; the real functions are their __imp__ names.
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "ppc_context.h"
+#include "warden_guest.h"
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#define DAI_HEAP_FN(addr) \
+  extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_##addr); \
+  PPC_FUNC(DA3_Main_sub_##addr)
+
+DAI_HEAP_FN(84357670);
+DAI_HEAP_FN(843577C8);
+DAI_HEAP_FN(84357718);
+DAI_HEAP_FN(84357868);
+DAI_HEAP_FN(84357918);
+
+namespace {
+
+constexpr int kChain = 12;
+
+struct Chain {
+  uint32_t at[kChain] = {};
+  long thread = 0;
+};
+
+struct Watch {
+  bool check = false;
+  int max_reports = 40;
+  std::vector<std::pair<uint32_t, uint32_t>> ranges;
+  std::mutex mutex;
+  std::map<uint32_t, Chain> freed;   // pointer -> who freed it last
+  std::map<uint32_t, uint32_t> live; // pointer -> chunk size
+  int reports = 0;
+  uint64_t frees = 0, allocs = 0;
+};
+
+Watch& W() {
+  static Watch* w = [] {
+    auto* w = new Watch;
+    const char* c = getenv("DAI_HOST_HEAPCHECK");
+    w->check = c && *c && strcmp(c, "0") != 0;
+    if (const char* m = getenv("DAI_HOST_HEAPCHECK_MAX")) w->max_reports = atoi(m);
+    if (const char* r = getenv("DAI_HOST_HEAP_WATCH")) {
+      std::string s(r);
+      size_t pos = 0;
+      while (pos < s.size()) {
+        size_t comma = s.find(',', pos);
+        std::string item = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        unsigned a = 0, b = 0;
+        if (sscanf(item.c_str(), "%x-%x", &a, &b) == 2 && b > a) {
+          w->ranges.push_back({a, b});
+        } else if (sscanf(item.c_str(), "%x", &a) == 1) {
+          w->ranges.push_back({a, a + 4});
+        }
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+      }
+    }
+    if (w->check || !w->ranges.empty()) {
+      fprintf(stderr, "dai_host: heapwatch on (check %d, %zu ranges)\n", int(w->check),
+              w->ranges.size());
+    }
+    return w;
+  }();
+  return *w;
+}
+
+uint32_t Load32(uint8_t* base, uint32_t at) {
+  const uint8_t* p = base + at;
+  return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+}
+
+// The chunk size from the header word before the pointer (mask as the mspace does:
+// rlwinm 0,2,28).
+uint32_t ChunkSize(uint8_t* base, uint32_t p) {
+  if (p < 0x10004 || p >= 0xF0000000u) return 0;
+  return Load32(base, p - 4) & 0x3FFFFFF8u;
+}
+
+Chain Capture(PPCContext& ctx, uint8_t* base) {
+  Chain c;
+  c.thread = long(syscall(SYS_gettid));
+  c.at[0] = uint32_t(ctx.lr);
+  uint32_t frame = ctx.r1.u32;
+  for (int i = 1; i < kChain; ++i) {
+    if (frame < 0x10000 || frame >= 0x7FFF0000u) break;
+    const uint32_t up = Load32(base, frame);
+    if (up <= frame || up - frame > 0x100000 || up < 8) break;
+    c.at[i] = Load32(base, up - 8);
+    frame = up;
+  }
+  return c;
+}
+
+void PrintChain(const char* label, const Chain& c) {
+  fprintf(stderr, "dai_host: heapwatch   %s thread %ld:", label, c.thread);
+  for (uint32_t a : c.at) {
+    if (!a) break;
+    fprintf(stderr, " %08X", a);
+  }
+  fprintf(stderr, "\n");
+}
+
+bool InRanges(const Watch& w, uint32_t p, uint32_t size) {
+  for (const auto& r : w.ranges) {
+    if (p < r.second && p + (size ? size : 4) > r.first) return true;
+  }
+  return false;
+}
+
+void OnFree(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, const char* how) {
+  Watch& w = W();
+  if (!p || (!w.check && w.ranges.empty())) return;
+  const uint32_t size = ChunkSize(base, p);
+  Chain c = Capture(ctx, base);
+  std::lock_guard<std::mutex> lock(w.mutex);
+  ++w.frees;
+  if (w.frees >= 4096 && (w.frees & (w.frees - 1)) == 0) {
+    fprintf(stderr, "dai_host: heapwatch %llu frees, %llu allocs, %zu live, %zu freed tracked\n",
+            (unsigned long long)w.frees, (unsigned long long)w.allocs, w.live.size(),
+            w.freed.size());
+  }
+  if (InRanges(w, p, size)) {
+    fprintf(stderr, "dai_host: heapwatch %s heap %08X ptr %08X chunk %X head %08X\n", how, heap,
+            p, size, Load32(base, p - 4));
+    PrintChain("by", c);
+  }
+  if (!w.check) return;
+  auto it = w.freed.find(p);
+  if (it != w.freed.end() && w.reports < w.max_reports) {
+    ++w.reports;
+    fprintf(stderr, "dai_host: heapwatch DOUBLE FREE heap %08X ptr %08X chunk %X (%s)\n", heap, p,
+            size, how);
+    PrintChain("now", c);
+    PrintChain("before", it->second);
+  }
+  w.live.erase(p);
+  w.freed[p] = c;
+}
+
+void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t request,
+             const char* how) {
+  Watch& w = W();
+  if (!p || (!w.check && w.ranges.empty())) return;
+  const uint32_t size = ChunkSize(base, p);
+  std::lock_guard<std::mutex> lock(w.mutex);
+  ++w.allocs;
+  if (InRanges(w, p, size)) {
+    Chain c = Capture(ctx, base);
+    fprintf(stderr, "dai_host: heapwatch %s heap %08X ptr %08X chunk %X request %X\n", how, heap,
+            p, size, request);
+    PrintChain("by", c);
+  }
+  if (!w.check) return;
+  // Everything freed inside the new block is now part of it.
+  const uint32_t end = p + (size ? size - 4 : 4);
+  w.freed.erase(w.freed.lower_bound(p), w.freed.lower_bound(end));
+  auto live = w.live.find(p);
+  if (live != w.live.end() && w.reports < w.max_reports) {
+    ++w.reports;
+    Chain c = Capture(ctx, base);
+    fprintf(stderr, "dai_host: heapwatch LIVE AGAIN heap %08X ptr %08X chunk %X (%s): handed out "
+            "twice without a free seen\n", heap, p, size, how);
+    PrintChain("now", c);
+  }
+  w.live[p] = size;
+}
+
+}  // namespace
+
+// void* alloc_small(mspace, size, flags)
+PPC_FUNC(DA3_Main_sub_84357670) {
+  const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32;
+  __imp__DA3_Main_sub_84357670(ctx, base);
+  OnAlloc(ctx, base, heap, ctx.r3.u32, request, "alloc");
+}
+
+// void* alloc(mspace, size, align, ..., flags)
+PPC_FUNC(DA3_Main_sub_843577C8) {
+  const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32;
+  __imp__DA3_Main_sub_843577C8(ctx, base);
+  OnAlloc(ctx, base, heap, ctx.r3.u32, request, "alloc");
+}
+
+// void free(mspace, ptr)
+PPC_FUNC(DA3_Main_sub_84357718) {
+  OnFree(ctx, base, ctx.r3.u32, ctx.r4.u32, "free");
+  __imp__DA3_Main_sub_84357718(ctx, base);
+}
+
+// void* realloc(mspace, ptr, size, ...)
+PPC_FUNC(DA3_Main_sub_84357868) {
+  const uint32_t heap = ctx.r3.u32, old = ctx.r4.u32, request = ctx.r5.u32;
+  const uint32_t old_size = old ? ChunkSize(base, old) : 0;
+  Watch& w = W();
+  const bool tracked = w.check || !w.ranges.empty();
+  Chain before;
+  if (tracked && old) before = Capture(ctx, base);
+  __imp__DA3_Main_sub_84357868(ctx, base);
+  const uint32_t p = ctx.r3.u32;
+  if (!tracked) return;
+  if (old && p != old) {
+    std::lock_guard<std::mutex> lock(w.mutex);
+    if (InRanges(w, old, old_size)) {
+      fprintf(stderr, "dai_host: heapwatch realloc-moved-from heap %08X ptr %08X chunk %X to %08X\n",
+              heap, old, old_size, p);
+      PrintChain("by", before);
+    }
+    if (w.check && p) {
+      w.live.erase(old);
+      w.freed[old] = before;
+    }
+  }
+  if (p && p != old) OnAlloc(ctx, base, heap, p, request, "realloc");
+}
+
+// void* calloc(mspace, n, size, ...)
+PPC_FUNC(DA3_Main_sub_84357918) {
+  const uint32_t heap = ctx.r3.u32, request = ctx.r4.u32 * ctx.r5.u32;
+  __imp__DA3_Main_sub_84357918(ctx, base);
+  OnAlloc(ctx, base, heap, ctx.r3.u32, request, "calloc");
+}
