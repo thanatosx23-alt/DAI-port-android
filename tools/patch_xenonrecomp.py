@@ -647,6 +647,15 @@ DAI_JT3_EDITS = [
     ("jump tables: stores write no register", '                        // Anything else that may write a register makes it unknown.\n                        if (insn.opcode->operands[0] != 0 && o[0] < 32)\n                            regs[o[0]] = {};\n                        break;', '                        // Anything else that may write a register makes it unknown.\n                        // DAI jump tables (stores): stores and compares write no\n                        // general register (their first operand is read), and float\n                        // and vector instructions write registers of other files; the\n                        // stores the compiler puts between a bound and its dispatch\n                        // made the index look written.\n                        {\n                            auto starts = [&](const char* p) { return std::strncmp(insn.opcode->name, p, std::strlen(p)) == 0; };\n                            const bool writes_gpr = !(starts("st") || starts("cmp") ||\n                                starts("f") || starts("lf") || starts("v") ||\n                                starts("lv") || starts("dcb") || starts("mtc") ||\n                                starts("mtf") || starts("mts"));\n                            if (writes_gpr && insn.opcode->operands[0] != 0 && o[0] < 32)\n                                regs[o[0]] = {};\n                        }\n                        break;'),
 ]
 
+# DAI Phase 2: a switch whose index is copied just before its bound check (mr r4,r3 then
+# cmplwi r3) and dispatched from the copy was passed by: DA3.Main's movie player
+# (8439A930) then called its default case as a function and the host stopped.
+DAI_JT4_MARKER = "DAI jump tables (copied index)"
+
+DAI_JT4_EDITS = [
+    ("jump tables: an index copied before the bound", '                Value regs[32];\n                uint32_t targetBase[32] = {};\n                regs[table.r].kind = kIndex;\n                regs[table.r].value = 1;\n', "                Value regs[32];\n                uint32_t targetBase[32] = {};\n                regs[table.r].kind = kIndex;\n                regs[table.r].value = 1;\n                // DAI jump tables (copied index): the index is often copied before the\n                // bound check (mr r4,r3 / cmplwi r3,107 / ... rlwinm r0,r4,1,0,30), so the\n                // copy is an index too - DA3.Main's 8439A930, the movie player's state switch.\n                for (size_t back = 1; back <= 4 && back <= start; back++)\n                {\n                    ppc_insn copy;\n                    ppc::Disassemble(&words[start - back], section.base + (start - back) * 4, copy);\n                    if (copy.opcode == nullptr || copy.opcode->name[0] == 'b')\n                        break;\n                    if (copy.opcode->id != PPC_INST_MR)\n                        continue;\n                    const uint32_t other = copy.operands[0] == table.r ? copy.operands[1]\n                                         : copy.operands[1] == table.r ? copy.operands[0] : 32;\n                    if (other < 32)\n                        regs[other] = regs[table.r];\n                }\n"),
+]
+
 DAI_SYNC_MARKER = "DAI memory barriers"
 
 DAI_SYNC_EDITS = [
@@ -689,6 +698,7 @@ GROUPS = [
     ("XenonRecomp/recompiler.cpp", DAI_JT_MARKER, DAI_JT_RECOMP_EDITS),
     ("XenonAnalyse/main.cpp", DAI_JT2_MARKER, DAI_JT2_EDITS),
     ("XenonAnalyse/main.cpp", DAI_JT3_MARKER, DAI_JT3_EDITS),
+    ("XenonAnalyse/main.cpp", DAI_JT4_MARKER, DAI_JT4_EDITS),
     ("XenonRecomp/recompiler.cpp", DAI_SYNC_MARKER, DAI_SYNC_EDITS),
     ("XenonRecomp/recompiler.cpp", DAI_RES_MARKER, DAI_RES_EDITS),
     ("XenonUtils/ppc_context.h", DAI_RES_MARKER, DAI_RES_CONTEXT_EDITS),
