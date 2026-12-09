@@ -16,6 +16,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -235,7 +236,13 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_until(start + std::chrono::milliseconds(press.second));
         HOST_LOG("host: pad 0 presses key {} at {:.2f} s", press.first, press.second / 1000.0);
         warden::Input::Get().PadKey(0, press.first, true);
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        // DAI_HOST_PRESS_MS: how long each press is held (default 250 ms; slow runs
+        // need longer, or a screen that polls once a frame misses it).
+        static const int hold_ms = [] {
+          const char* value = getenv("DAI_HOST_PRESS_MS");
+          return value ? std::max(1, atoi(value)) : 250;
+        }();
+        std::this_thread::sleep_for(std::chrono::milliseconds(hold_ms));
         warden::Input::Get().PadKey(0, press.first, false);
       }
     }).detach();

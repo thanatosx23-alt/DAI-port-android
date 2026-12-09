@@ -18,6 +18,7 @@
 // Not compiled where it was written (the runtime needs the Origins bootstrap); it uses only
 // what warden_imports_kernel.cc uses.
 
+#include <cstring>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -115,9 +116,20 @@ void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
     tid = it->second;
   }
   const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  // WARDEN_HOST_AFFINITY=one: every guest thread on the last host CPU (guest code
+  // never runs on two cores at once, while the host's GPU and audio threads keep the
+  // others) - a race test that does not also starve a software renderer.
+  static const bool one = [] {
+    const char* value = getenv("WARDEN_HOST_AFFINITY");
+    return value && strcmp(value, "one") == 0;
+  }();
   cpu_set_t set;
   CPU_ZERO(&set);
-  CPU_SET(int(hardware_thread % uint32_t(cpus > 0 ? cpus : 1)), &set);
+  if (one) {
+    CPU_SET(int(cpus > 1 ? cpus - 1 : 0), &set);
+  } else {
+    CPU_SET(int(hardware_thread % uint32_t(cpus > 0 ? cpus : 1)), &set);
+  }
   sched_setaffinity(pid_t(tid), sizeof set, &set);
 }
 
