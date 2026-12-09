@@ -19,11 +19,15 @@
 //   0x40000000-0x7FFFFFFF   64 KiB pages
 // The guest stack sits at 0x70100000 (warden_guest.cc), so the heap stops below it.
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
 
+#include <vector>
+
 #include "ppc_recomp_shared.h"
+#include "warden_guest.h"
 #include "warden_guest_heap.h"
 #include "xenia/base/logging.h"
 
@@ -40,6 +44,7 @@ constexpr uint32_t kLargePageBase = 0x40000000;
 constexpr uint32_t kLargePageEnd = 0x6FF00000;
 
 constexpr uint32_t kSmallPageSize = 0x1000;
+constexpr uint32_t kVirtualSpaceEndForZeroing = 0x80000000;
 constexpr uint32_t kLargePageSize = 0x10000;
 
 // NTSTATUS values the title checks.
@@ -56,6 +61,14 @@ struct Heap {
   uint32_t allocations = 0;
   regions::Map virtual_regions;
   regions::Map physical_regions;
+  // 4 KiB virtual pages the title decommitted or released. The console hands such a
+  // page back zero-filled when it is committed again; here memory is never really
+  // decommitted, so a recommit has to clear it, or the title's heaps - which shrink
+  // and grow at a fixed base - see the stale objects that used to live there (the
+  // level-load crash after character creation, run13/run14: allocator pointers read
+  // from memory the title expected to be zero).
+  std::vector<uint64_t> decommitted = std::vector<uint64_t>(0x80000000u / 0x1000u / 64u, 0);
+  uint64_t recommit_zeroed_pages = 0;
 };
 
 constexpr uint32_t kVirtualSpaceEnd = 0x80000000;
@@ -94,6 +107,35 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
   if (requested_base) {
     out_base = requested_base & ~(page - 1);
     out_size = rounded;
+    // Pages decommitted earlier come back zero-filled, as on the console.
+    if (out_base < kVirtualSpaceEndForZeroing) {
+      const uint32_t first = out_base >> 12;
+      const uint32_t end_address =
+          uint64_t(out_base) + out_size > kVirtualSpaceEndForZeroing
+              ? kVirtualSpaceEndForZeroing
+              : out_base + out_size;
+      const uint32_t last = end_address >> 12;
+      uint8_t* const guest = GuestMemoryBase();
+      uint32_t zeroed = 0;
+      for (uint32_t index = first; index < last; ++index) {
+        uint64_t& word = heap.decommitted[index >> 6];
+        const uint64_t bit = uint64_t(1) << (index & 63);
+        if (word & bit) {
+          word &= ~bit;
+          std::memset(guest + (uint64_t(index) << 12), 0, 0x1000);
+          ++zeroed;
+        }
+      }
+      if (zeroed) {
+        const uint64_t before = heap.recommit_zeroed_pages;
+        heap.recommit_zeroed_pages += zeroed;
+        // Logged at powers of two, so a long run shows it happens without flooding.
+        if ((before ^ heap.recommit_zeroed_pages) > before) {
+          XELOGI("guest heap: {} decommitted pages zeroed on recommit so far",
+                 heap.recommit_zeroed_pages);
+        }
+      }
+    }
     heap.allocated += rounded;
     ++heap.allocations;
     heap.virtual_regions.Add(out_base, out_size, protect);
@@ -227,6 +269,27 @@ std::string GuestHeapReport() {
   return out;
 }
 
+void MarkGuestMemoryDecommitted(uint32_t address, uint32_t size, uint32_t free_type) {
+  Heap& heap = TheHeap();
+  std::lock_guard<std::mutex> lock(heap.mutex);
+  if (address >= kVirtualSpaceEnd) {
+    return;
+  }
+  // MEM_RELEASE with size 0 frees the whole allocation made at that base.
+  if (!size && (free_type & 0x8000u)) {
+    size = heap.virtual_regions.SizeAt(address);
+  }
+  if (!size) {
+    return;
+  }
+  const uint32_t first = address >> 12;
+  const uint64_t end = std::min<uint64_t>(uint64_t(address) + size, kVirtualSpaceEnd);
+  const uint32_t last = uint32_t((end + 0xFFF) >> 12);
+  for (uint32_t index = first; index < last; ++index) {
+    heap.decommitted[index >> 6] |= uint64_t(1) << (index & 63);
+  }
+}
+
 }  // namespace warden
 
 // ---------------------------------------------------------------------------
@@ -316,6 +379,7 @@ PPC_FUNC(__imp__NtFreeVirtualMemory) {
   static std::atomic<uint64_t> freed_bytes{0};
   static std::atomic<uint32_t> frees{0};
   const uint32_t size = size_slot ? PPC_LOAD_U32(size_slot) : 0;
+  warden::MarkGuestMemoryDecommitted(address, size, ctx.r5.u32);
   const uint64_t total = freed_bytes.fetch_add(size) + size;
   const uint32_t count = frees.fetch_add(1) + 1;
   if (count <= 4 || (count & (count - 1)) == 0) {
