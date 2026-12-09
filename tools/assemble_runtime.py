@@ -6905,6 +6905,24 @@ EDITS = [
      "                dai_before += dai_dwords;\n"
      "                dai_after += dai_dwords;\n"
      "              }\n"),
+    # DAI (Phase 2): with no presenter (the headless Linux host) the swap returned
+    # before EndSubmission(true), so no frame ever closed: per-frame resources
+    # (transient descriptor sets, upload pools) were never recycled and lavapipe's
+    # descriptor pools grew ~4-57 MB/s until the machine ran out of memory.
+    (VCP_C, "DAI: headless swap still closes the frame",
+     "  ui::Presenter* presenter = graphics_system_->presenter();\n"
+     "  if (!presenter) {\n"
+     "    return;\n"
+     "  }\n",
+     "  ui::Presenter* presenter = graphics_system_->presenter();\n"
+     "  if (!presenter) {\n"
+     "    // DAI: headless - nothing to show, but the frame still ends, so per-frame\n"
+     "    // resources are recycled once its submissions complete.\n"
+     "    if (BeginSubmission(true)) {\n"
+     "      EndSubmission(true);\n"
+     "    }\n"
+     "    return;\n"
+     "  }\n"),
 ]
 
 
