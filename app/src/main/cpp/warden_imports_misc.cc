@@ -97,6 +97,30 @@ void ApplyHostPriority(long tid, int32_t increment) {
 }  // namespace
 
 namespace warden {
+// WARDEN_HOST_AFFINITY=1 (a diagnostic): each guest thread is pinned to host CPU
+// (hardware thread % host CPUs), so threads the title put on one console hardware
+// thread never run at the same moment, as on the console.
+void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
+  static const bool on = getenv("WARDEN_HOST_AFFINITY") != nullptr;
+  if (!on) {
+    return;
+  }
+  long tid = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_priority_mutex);
+    auto it = g_host_tid.find(kthread);
+    if (it == g_host_tid.end()) {
+      return;  // not started yet: pinned when it attaches
+    }
+    tid = it->second;
+  }
+  const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  CPU_SET(int(hardware_thread % uint32_t(cpus > 0 ? cpus : 1)), &set);
+  sched_setaffinity(pid_t(tid), sizeof set, &set);
+}
+
 // Called on each guest thread as it attaches: remembers its host thread id for
 // KeSetBasePriorityThread and gives it its current base priority.
 void NoteGuestThreadForPriority(uint32_t kthread) {
@@ -106,6 +130,7 @@ void NoteGuestThreadForPriority(uint32_t kthread) {
   auto it = g_base_priority.find(kthread);
   ApplyHostPriority(tid, it == g_base_priority.end() ? 0 : it->second);
 }
+
 }  // namespace warden
 
 // void XeCryptSha(PVOID in1, DWORD size1, PVOID in2, DWORD size2, PVOID in3, DWORD size3,

@@ -1154,6 +1154,7 @@ PPC_FUNC(__imp__KeResetEvent) {
 // The console stores the previous affinity through the pointer and returns a status,
 // unlike Windows. Threads here are placed by cluster (warden_affinity.cc), not by the
 // console's six hardware threads, so the mask is accepted and recorded only.
+namespace warden { void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread); }
 PPC_FUNC(__imp__KeSetAffinityThread) {
   const uint32_t affinity = ctx.r4.u32;
   if (!affinity) {
@@ -1178,6 +1179,7 @@ PPC_FUNC(__imp__KeSetAffinityThread) {
   if (kthread >= warden::kThreadBlockKThread) {
     base[kthread - warden::kThreadBlockKThread + 0x10C] = uint8_t(__builtin_ctz(affinity) % 6);
   }
+  warden::ApplyHostAffinity(kthread, __builtin_ctz(affinity) % 6);
   XELOGI("KeSetAffinityThread({:08X}, {:X}): hardware thread {}", kthread, affinity,
          __builtin_ctz(affinity) % 6);
   if (ctx.r5.u32) {
