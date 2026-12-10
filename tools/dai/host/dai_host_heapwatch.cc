@@ -401,6 +401,39 @@ PPC_FUNC(DA3_Main_sub_83572130) {
         fprintf(stderr, "dai_host: opwatch loader %08X queue %u now runs op %08X (thread %ld)\n",
                 loader, prio, op, long(syscall(SYS_gettid)));
       }
+      // The stage builds a hash of the bundle's entries: count at [[queue+1164]+16].
+      const uint32_t q = loader + prio * kQueueStride + 4736 + 1136;
+      // If [q+20] is 0 the stage first copies 48 bytes from queue+500 over q+20.
+      const uint32_t src = loader + prio * kQueueStride + 4736 + 304 + 196;
+      const uint32_t h = Load32(base, q + 20) ? Load32(base, q + 28) : Load32(base, src + 8);
+      if (h >= 0x10000 && h < 0x80000000u) {
+        const uint32_t count = Load32(base, h + 16);
+        static std::atomic<int> told{0};
+        if (count > 0x100000 && told.fetch_add(1) < 5) {
+          fprintf(stderr, "dai_host: opwatch BAD COUNT %X at %08X (header %08X, queue state %08X, op %08X)\n",
+                  count, h + 16, h, q, op);
+          DumpBytes(base, h - 32, 64);
+          DumpBytes(base, h + 32, 64);
+          DumpBytes(base, q, 64);
+          DumpBytes(base, q + 64, 64);
+          DumpBytes(base, loader + prio * kQueueStride + 4736 + 304 + 196, 48);
+          Watch& w = W();
+          std::lock_guard<std::mutex> hl(w.mutex);
+          auto it = w.live.upper_bound(h);
+          if (it != w.live.begin()) {
+            --it;
+            fprintf(stderr, "dai_host: opwatch   header lies %s live chunk %08X size %X\n",
+                    h < it->first + it->second.size ? "in" : "past", it->first, it->second.size);
+            PrintChain("allocated by", it->second.by);
+          }
+          auto f = w.freed.upper_bound(h);
+          if (f != w.freed.begin()) {
+            --f;
+            fprintf(stderr, "dai_host: opwatch   nearest freed pointer below: %08X\n", f->first);
+            PrintChain("freed by", f->second);
+          }
+        }
+      }
     }
   }
   __imp__DA3_Main_sub_83572130(ctx, base);
@@ -589,3 +622,86 @@ PPC_FUNC(DA3_Main_sub_844F0D60) {
   if (CopyCheckOn()) CheckCopy(ctx, base, "memmove");
   __imp__DA3_Main_sub_844F0D60(ctx, base);
 }
+
+// ---------------------------------------------------------------- race watch
+//
+// Run 28: two job threads freed garbage through the loader's hash tables (rehash
+// 8356D5E8 and 8356B980) at the same moment, just before the heap handed out odd
+// blocks. With DAI_HOST_RACEWATCH=1 each function below reports when a thread
+// enters it for an object (r3) that another thread is still inside any of them for.
+
+namespace {
+
+struct RaceWatch {
+  bool on = false;
+  std::mutex mutex;
+  struct Inside {
+    long thread = 0;
+    uint32_t fn = 0;
+    int depth = 0;
+    Chain entry;
+  };
+  std::map<uint32_t, Inside> inside;  // object -> who is in it
+  std::atomic<int> reports{0};
+};
+
+RaceWatch& R() {
+  static RaceWatch* r = [] {
+    auto* r = new RaceWatch;
+    const char* s = getenv("DAI_HOST_RACEWATCH");
+    r->on = s && *s && strcmp(s, "0") != 0;
+    if (r->on) fprintf(stderr, "dai_host: racewatch on\n");
+    return r;
+  }();
+  return *r;
+}
+
+bool RaceEnter(PPCContext& ctx, uint8_t* base, uint32_t fn) {
+  RaceWatch& r = R();
+  if (!r.on) return false;
+  const uint32_t obj = ctx.r3.u32;
+  const long me = long(syscall(SYS_gettid));
+  Chain c = Capture(ctx, base);
+  std::lock_guard<std::mutex> lock(r.mutex);
+  auto& in = r.inside[obj];
+  if (in.depth > 0 && in.thread != me) {
+    if (r.reports.fetch_add(1) < 30) {
+      fprintf(stderr, "dai_host: racewatch SHARED object %08X: thread %ld enters %08X while "
+              "thread %ld is inside %08X\n", obj, me, fn, in.thread, in.fn);
+      PrintChain("now", c);
+      PrintChain("inside since", in.entry);
+    }
+    return false;  // don't track the second one
+  }
+  if (in.depth++ == 0) {
+    in.thread = me;
+    in.fn = fn;
+    in.entry = c;
+  }
+  return true;
+}
+
+void RaceLeave(uint32_t obj) {
+  RaceWatch& r = R();
+  std::lock_guard<std::mutex> lock(r.mutex);
+  auto it = r.inside.find(obj);
+  if (it != r.inside.end() && --it->second.depth <= 0) r.inside.erase(it);
+}
+
+}  // namespace
+
+#define DAI_RACE_FN(addr)                                   \
+  extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_##addr); \
+  PPC_FUNC(DA3_Main_sub_##addr) {                           \
+    const uint32_t obj = ctx.r3.u32;                        \
+    const bool tracked = RaceEnter(ctx, base, 0x##addr);    \
+    __imp__DA3_Main_sub_##addr(ctx, base);                  \
+    if (tracked) RaceLeave(obj);                            \
+  }
+
+DAI_RACE_FN(8356D5E8)
+DAI_RACE_FN(83571C48)
+DAI_RACE_FN(8356B980)
+DAI_RACE_FN(83574D40)
+DAI_RACE_FN(835773A8)
+DAI_RACE_FN(83576588)
