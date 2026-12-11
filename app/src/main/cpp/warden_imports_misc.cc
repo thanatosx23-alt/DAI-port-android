@@ -18,10 +18,15 @@
 // Not compiled where it was written (the runtime needs the Origins bootstrap); it uses only
 // what warden_imports_kernel.cc uses.
 
+#include <cstring>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 
@@ -48,6 +53,32 @@ void LogOnce(const char* call) {
 
 std::mutex g_priority_mutex;
 std::map<uint32_t, int32_t> g_base_priority;  // thread object -> base priority increment
+std::map<uint32_t, long> g_host_tid;          // thread object -> host thread id
+
+// WARDEN_STRICT_PRIORITIES=1 (a diagnostic, Linux, needs CAP_SYS_NICE): guest threads
+// run SCHED_FIFO, the base priority increment raising or lowering them, so a higher
+// one is never preempted by a lower one, as on the console's scheduler.
+bool StrictPriorities() {
+  static const bool on = getenv("WARDEN_STRICT_PRIORITIES") != nullptr;
+  return on;
+}
+
+void ApplyHostPriority(long tid, int32_t increment) {
+  if (!StrictPriorities() || tid <= 0) {
+    return;
+  }
+  int level = increment >= 16 ? 31 : increment <= -16 ? 1 : 16 + increment;
+  if (level < 1) level = 1;
+  if (level > 31) level = 31;
+  struct sched_param param = {};
+  param.sched_priority = level;
+  if (sched_setscheduler(pid_t(tid), SCHED_FIFO, &param) != 0) {
+    static std::atomic<int> said{0};
+    if (said.fetch_add(1) < 2) {
+      XELOGE("strict priorities: sched_setscheduler({}, FIFO {}) failed", tid, level);
+    }
+  }
+}
 
 [[noreturn]] void BugCheck(uint8_t* base, uint32_t code, uint32_t p1, uint32_t p2, uint32_t p3,
                            uint32_t p4) {
@@ -65,6 +96,54 @@ std::map<uint32_t, int32_t> g_base_priority;  // thread object -> base priority 
 }
 
 }  // namespace
+
+namespace warden {
+// WARDEN_HOST_AFFINITY=1 (a diagnostic): each guest thread is pinned to host CPU
+// (hardware thread % host CPUs), so threads the title put on one console hardware
+// thread never run at the same moment, as on the console.
+void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
+  static const bool on = getenv("WARDEN_HOST_AFFINITY") != nullptr;
+  if (!on) {
+    return;
+  }
+  long tid = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_priority_mutex);
+    auto it = g_host_tid.find(kthread);
+    if (it == g_host_tid.end()) {
+      return;  // not started yet: pinned when it attaches
+    }
+    tid = it->second;
+  }
+  const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  // WARDEN_HOST_AFFINITY=one: every guest thread on the last host CPU (guest code
+  // never runs on two cores at once, while the host's GPU and audio threads keep the
+  // others) - a race test that does not also starve a software renderer.
+  static const bool one = [] {
+    const char* value = getenv("WARDEN_HOST_AFFINITY");
+    return value && strcmp(value, "one") == 0;
+  }();
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (one) {
+    CPU_SET(int(cpus > 1 ? cpus - 1 : 0), &set);
+  } else {
+    CPU_SET(int(hardware_thread % uint32_t(cpus > 0 ? cpus : 1)), &set);
+  }
+  sched_setaffinity(pid_t(tid), sizeof set, &set);
+}
+
+// Called on each guest thread as it attaches: remembers its host thread id for
+// KeSetBasePriorityThread and gives it its current base priority.
+void NoteGuestThreadForPriority(uint32_t kthread) {
+  const long tid = long(syscall(SYS_gettid));
+  std::lock_guard<std::mutex> lock(g_priority_mutex);
+  g_host_tid[kthread] = tid;
+  auto it = g_base_priority.find(kthread);
+  ApplyHostPriority(tid, it == g_base_priority.end() ? 0 : it->second);
+}
+
+}  // namespace warden
 
 // void XeCryptSha(PVOID in1, DWORD size1, PVOID in2, DWORD size2, PVOID in3, DWORD size3,
 //                 PBYTE out, DWORD out_size)
@@ -130,6 +209,10 @@ PPC_FUNC(__imp__KeSetBasePriorityThread) {
     int32_t& slot = g_base_priority[thread];
     previous = slot;
     slot = increment;
+    auto tid = g_host_tid.find(thread);
+    if (tid != g_host_tid.end()) {
+      ApplyHostPriority(tid->second, increment);
+    }
   }
   XELOGI("[{}] KeSetBasePriorityThread({:08X}, {}) - kept, host scheduling unchanged",
          warden::CurrentGuestThreadName(), thread, increment);

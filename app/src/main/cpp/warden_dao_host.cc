@@ -23,6 +23,7 @@
 #include <errno.h>
 #include <time.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -105,6 +106,22 @@ void DispatchInterrupt(uint32_t callback, uint32_t user_data, uint32_t source,
   }
   ctx->r3.u64 = source;
   ctx->r4.u64 = user_data;
+  {
+    static std::atomic<uint32_t> cp_interrupts{0};
+    if (source == 1) {
+      const uint32_t n = cp_interrupts.fetch_add(1) + 1;
+      if (n <= 8 || (n & (n - 1)) == 0) {
+        XELOGI("GPU interrupt {} from the command stream: core {}, callback {:08X}", n, cpu,
+               callback);
+      }
+    }
+  }
+#ifdef DAI_INTERRUPT_MASKING
+  // An interrupt cannot reach a core whose running thread has cleared MSR[EE]: wait
+  // for that core's lock (PPCSetMsr, "DAI interrupt masking" in ppc_context.h), or the
+  // callback edits the per-core state that section is in the middle of.
+  std::lock_guard<std::recursive_mutex> core_lock(PPCCoreLock(base[pcr + kPcrCurrentCpu]));
+#endif
   function(*ctx, base);
 }
 

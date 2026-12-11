@@ -2838,7 +2838,9 @@ EDITS = [
      "// DAO: see BUG-018. bionic implements no robust-mutex API, and without\n"
      "// robustness pthread_mutex_lock cannot return EOWNERDEAD, so the recovery\n"
      "// branches guarded by it below are dead code rather than broken code.\n"
-     "#if !defined(PTHREAD_MUTEX_ROBUST)\n"
+     "// (glibc has the API, with PTHREAD_MUTEX_ROBUST an enumerator, not a macro:\n"
+     "// the Linux host of DAI Phase 2 keeps it.)\n"
+     "#if defined(__ANDROID__) && !defined(PTHREAD_MUTEX_ROBUST)\n"
      "#define PTHREAD_MUTEX_ROBUST 0\n"
      "static inline int pthread_mutexattr_setrobust(pthread_mutexattr_t*, int) {\n"
      "  return 0;\n"
@@ -6673,6 +6675,51 @@ EDITS = [
      "    readback_mode = ReadbackResolveMode::kFull;\n"
      "  }\n"
      "  if (readback_mode == ReadbackResolveMode::kDisabled || !written_length) {\n"),
+    # DAI lighting (2026-12-11): the scene renders 20-50x too dark. DAI resolves its
+    # adapted scene luminance to a tiny 8x8 k_16_16_16_16_FLOAT target that no later
+    # draw samples, so the CPU most likely reads it to set the exposure - and with
+    # readback_resolve "none" it never sees it. DAO_HACK_READBACK_SMALL=<bytes> reads
+    # back in full every resolve that writes at most that many bytes (a few a frame,
+    # each a short wait), and logs the first 64 of them.
+    (VCP_C, "DAI: small resolves read back (DAO_HACK_READBACK_SMALL)",
+     "  if (readback_mode == ReadbackResolveMode::kDisabled || !written_length) {\n"
+     "    return true;\n"
+     "  }\n"
+     "\n"
+     "  {\n"
+     "    // Skip all the GPU readback work if the destination memory isn't\n",
+     "  // DAI (lighting): DAO_HACK_READBACK_SMALL=<bytes> - small resolves read back.\n"
+     "  {\n"
+     "    static const uint32_t dai_readback_small = [] {\n"
+     "      const char* v = std::getenv(\"DAO_HACK_READBACK_SMALL\");\n"
+     "      return v ? uint32_t(std::strtoul(v, nullptr, 0)) : uint32_t(0);\n"
+     "    }();\n"
+     "    if (dai_readback_small && written_length &&\n"
+     "        written_length <= dai_readback_small) {\n"
+     "      readback_mode = ReadbackResolveMode::kFull;\n"
+     "      static std::atomic<int> dai_logged{0};\n"
+     "      if (dai_logged.fetch_add(1, std::memory_order_relaxed) < 64) {\n"
+     "        XELOGI(\"DAI readback small: {:08X}+{:X} (dest pitch {:08X})\",\n"
+     "               written_address, written_length,\n"
+     "               register_file_->values[XE_GPU_REG_RB_COPY_DEST_PITCH]);\n"
+     "      }\n"
+     "    }\n"
+     "  }\n"
+     "  if (readback_mode == ReadbackResolveMode::kDisabled || !written_length) {\n"
+     "    return true;\n"
+     "  }\n"
+     "\n"
+     "  {\n"
+     "    // Skip all the GPU readback work if the destination memory isn't\n"),
+    (VCP_C, "DAI: a readback skipped for unwritable memory is logged",
+     "    if (!memory_accessible) {\n      return true;\n",
+     "    if (!memory_accessible) {\n"
+     "      static std::atomic<int> dai_skip_logged{0};\n"
+     "      if (dai_skip_logged.fetch_add(1, std::memory_order_relaxed) < 16) {\n"
+     "        XELOGW(\"DAI readback skipped, guest memory not writable: {:08X}+{:X}\",\n"
+     "               written_address, written_length);\n"
+     "      }\n"
+     "      return true;\n"),
     # PLAN 9.16 (1080p): files/hack-edram-map holding a number N - the render targets of
     # the next N updates whose targets change, one line each (base, pitch, MSAA, format,
     # the range the cache gives each), and every resolve meanwhile: which pass of a
@@ -6828,6 +6875,219 @@ EDITS = [
      "      fmt::format(\"{:08X}.vk.bin\", shader_storage_title_id_);\n",
      "      fmt::format(\"{:08X}{}.vk.bin\", shader_storage_title_id_,\n"
      "                  warden_vulkan_cache_suffix());  // DAO/Warden (PLAN 9.23): one a driver\n"),
+    # DAI (Phase 2 host): the memexport readback copied each export stream's whole
+    # range back over guest memory. A stream's range is its declared extent (e.g. 512
+    # KB over DA3.Main's job pool for a one-dword job-start export), so every byte the
+    # shader did not write went back as it was when uploaded, undoing whatever the
+    # CPU had written since: the job system's records were overwritten and it called
+    # through a null pointer. The ranges are now copied before the draw as well, and
+    # only the dwords the draw changed are written to guest memory.
+    (VCP_C, "DAI: memexport readback - the ranges as they were before the draw",
+     "  // Insert the shared memory barrier if needed.\n",
+     "  // DAI: memexport readback - the export ranges as they are before the draw, in\n"
+     "  // the first half of the readback buffer (the draw's result goes in the second),\n"
+     "  // so that only the dwords the draw changed are written back.\n"
+     "  if (GetGPUSetting(GPUSetting::ReadbackMemexport) && !memexport_ranges_.empty()) {\n"
+     "    uint32_t dai_total = 0;\n"
+     "    for (const draw_util::MemExportRange& dai_range : memexport_ranges_) {\n"
+     "      dai_total += dai_range.size_bytes;\n"
+     "    }\n"
+     "    VkBuffer dai_buffer = dai_total ? RequestReadbackBuffer(dai_total * 2) : VK_NULL_HANDLE;\n"
+     "    if (dai_buffer != VK_NULL_HANDLE) {\n"
+     "      shared_memory_->Use(VulkanSharedMemory::Usage::kRead);\n"
+     "      SubmitBarriers(true);\n"
+     "      uint32_t dai_offset = 0;\n"
+     "      for (const draw_util::MemExportRange& dai_range : memexport_ranges_) {\n"
+     "        VkBufferCopy dai_copy = {};\n"
+     "        dai_copy.srcOffset = VkDeviceSize(dai_range.base_address_dwords) << 2;\n"
+     "        dai_copy.dstOffset = dai_offset;\n"
+     "        dai_copy.size = dai_range.size_bytes;\n"
+     "        deferred_command_buffer_.CmdVkCopyBuffer(shared_memory_->buffer(), dai_buffer,\n"
+     "                                                 1, &dai_copy);\n"
+     "        dai_offset += dai_range.size_bytes;\n"
+     "      }\n"
+     "    }\n"
+     "  }\n"
+     "\n"
+     "  // Insert the shared memory barrier if needed.\n"),
+    (VCP_C, "DAI: memexport readback - the draw's result after the copy from before it",
+     "      VkBuffer readback_buffer = RequestReadbackBuffer(memexport_total_size);\n",
+     "      VkBuffer readback_buffer = RequestReadbackBuffer(memexport_total_size * 2);\n"),
+    (VCP_C, "DAI: memexport readback - copied after the before-draw copy",
+     "          copy_region.dstOffset = readback_buffer_offset;\n",
+     "          copy_region.dstOffset = memexport_total_size + readback_buffer_offset;\n"),
+    (VCP_C, "DAI: memexport readback - only the dwords the draw changed reach guest memory",
+     "          if (dfn.vkMapMemory(device, memexport_readback_buffer_memory_, 0,\n"
+     "                              memexport_total_size, 0,\n"
+     "                              &mapped_data) == VK_SUCCESS) {\n"
+     "            if (mapped_data) {\n"
+     "              const uint8_t* readback_bytes =\n"
+     "                  static_cast<const uint8_t*>(mapped_data);\n"
+     "              for (const draw_util::MemExportRange& memexport_range :\n"
+     "                   memexport_ranges_) {\n"
+     "                std::memcpy(memory_->TranslatePhysical(\n"
+     "                                memexport_range.base_address_dwords << 2),\n"
+     "                            readback_bytes, memexport_range.size_bytes);\n"
+     "                readback_bytes += memexport_range.size_bytes;\n"
+     "              }\n",
+     "          if (dfn.vkMapMemory(device, memexport_readback_buffer_memory_, 0,\n"
+     "                              VkDeviceSize(memexport_total_size) * 2, 0,\n"
+     "                              &mapped_data) == VK_SUCCESS) {\n"
+     "            if (mapped_data) {\n"
+     "              // DAI: the dwords that differ from the copy made before the draw.\n"
+     "              const uint32_t* dai_before = static_cast<const uint32_t*>(mapped_data);\n"
+     "              const uint32_t* dai_after = dai_before + memexport_total_size / 4;\n"
+     "              for (const draw_util::MemExportRange& memexport_range :\n"
+     "                   memexport_ranges_) {\n"
+     "                auto* dai_guest = reinterpret_cast<uint32_t*>(memory_->TranslatePhysical(\n"
+     "                    memexport_range.base_address_dwords << 2));\n"
+     "                const uint32_t dai_dwords = memexport_range.size_bytes / 4;\n"
+     "                for (uint32_t i = 0; i < dai_dwords; ++i) {\n"
+     "                  if (dai_after[i] != dai_before[i]) {\n"
+     "                    dai_guest[i] = dai_after[i];\n"
+     "                  }\n"
+     "                }\n"
+     "                dai_before += dai_dwords;\n"
+     "                dai_after += dai_dwords;\n"
+     "              }\n"),
+    # DAI (Phase 2): with no presenter (the headless Linux host) the swap returned
+    # before EndSubmission(true), so no frame ever closed: per-frame resources
+    # (transient descriptor sets, upload pools) were never recycled and lavapipe's
+    # descriptor pools grew ~4-57 MB/s until the machine ran out of memory.
+    (VCP_C, "DAI: headless swap still closes the frame",
+     "  ui::Presenter* presenter = graphics_system_->presenter();\n"
+     "  if (!presenter) {\n"
+     "    return;\n"
+     "  }\n",
+     "  ui::Presenter* presenter = graphics_system_->presenter();\n"
+     "  if (!presenter) {\n"
+     "    // DAI: headless - nothing to show, but the frame still ends, so per-frame\n"
+     "    // resources are recycled once its submissions complete.\n"
+     "    if (BeginSubmission(true)) {\n"
+     "      if (!DaiCaptureSwap()) {\n"
+     "        EndSubmission(true);\n"
+     "      }\n"
+     "    }\n"
+     "    return;\n"
+     "  }\n"),
+    # DAI (Phase 2): DAI_HOST_SHOT_EVERY=<seconds> - the headless host writes the
+    # front buffer as it is swapped, every so many seconds, to
+    # DAI_HOST_SHOT_DIR (default .)/shot-NNN.raw ("DAIS", width, height, VkFormat,
+    # then the rows); tools/dai/host/shot_to_png.py turns them into PNG files.
+    (VCP_H, "DAI: headless swap capture declared",
+     "  bool SubmitBarriers(bool force_end_render_pass);\n",
+     "  bool SubmitBarriers(bool force_end_render_pass);\n"
+     "  // DAI: headless screenshot of the swap; true if it ended the submission.\n"
+     "  bool DaiCaptureSwap();\n"),
+    (VCP_C, "DAI: headless swap capture",
+     "void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,\n",
+     "bool VulkanCommandProcessor::DaiCaptureSwap() {\n"
+     "  static const double dai_every = [] {\n"
+     "    const char* text = std::getenv(\"DAI_HOST_SHOT_EVERY\");\n"
+     "    return text ? std::atof(text) : 0.0;\n"
+     "  }();\n"
+     "  if (dai_every <= 0.0) {\n"
+     "    return false;\n"
+     "  }\n"
+     "  static const auto dai_start = std::chrono::steady_clock::now();\n"
+     "  static double dai_next = dai_every;\n"
+     "  static uint32_t dai_index = 0;\n"
+     "  const double dai_now = std::chrono::duration<double>(\n"
+     "      std::chrono::steady_clock::now() - dai_start).count();\n"
+     "  if (dai_now < dai_next) {\n"
+     "    return false;\n"
+     "  }\n"
+     "  dai_next = dai_now + dai_every;\n"
+     "  uint32_t width, height;\n"
+     "  xenos::TextureFormat format;\n"
+     "  if (texture_cache_->RequestSwapTexture(width, height, format) == VK_NULL_HANDLE ||\n"
+     "      texture_cache_->dai_swap_image_ == VK_NULL_HANDLE || !width || !height) {\n"
+     "    return false;\n"
+     "  }\n"
+     "  const VkImage image = texture_cache_->dai_swap_image_;\n"
+     "  const VkFormat vk_format = texture_cache_->dai_swap_format_;\n"
+     "  const ui::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();\n"
+     "  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();\n"
+     "  const VkDevice device = vulkan_device->device();\n"
+     "  const VkDeviceSize size = VkDeviceSize(width) * height * 8;\n"
+     "  VkBuffer buffer;\n"
+     "  VkDeviceMemory memory;\n"
+     "  if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(\n"
+     "          vulkan_device, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,\n"
+     "          ui::vulkan::util::MemoryPurpose::kReadback, buffer, memory)) {\n"
+     "    return false;\n"
+     "  }\n"
+     "  const VkImageSubresourceRange range = ui::vulkan::util::InitializeSubresourceRange();\n"
+     "  PushImageMemoryBarrier(image, range, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,\n"
+     "                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT,\n"
+     "                         VK_ACCESS_TRANSFER_READ_BIT,\n"
+     "                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,\n"
+     "                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);\n"
+     "  SubmitBarriers(true);\n"
+     "  VkBufferImageCopy region = {};\n"
+     "  region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;\n"
+     "  region.imageSubresource.layerCount = 1;\n"
+     "  region.imageExtent.width = width;\n"
+     "  region.imageExtent.height = height;\n"
+     "  region.imageExtent.depth = 1;\n"
+     "  deferred_command_buffer_.CmdVkCopyImageToBuffer(\n"
+     "      image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);\n"
+     "  PushImageMemoryBarrier(image, range, VK_PIPELINE_STAGE_TRANSFER_BIT,\n"
+     "                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,\n"
+     "                         VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,\n"
+     "                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,\n"
+     "                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);\n"
+     "  SubmitBarriers(true);\n"
+     "  EndSubmission(true);\n"
+     "  AwaitAllQueueOperationsCompletion();\n"
+     "  void* mapping;\n"
+     "  if (dfn.vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapping) == VK_SUCCESS) {\n"
+     "    const VkMappedMemoryRange invalidate = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,\n"
+     "                                            nullptr, memory, 0, VK_WHOLE_SIZE};\n"
+     "    dfn.vkInvalidateMappedMemoryRanges(device, 1, &invalidate);\n"
+     "    uint32_t pixel_bytes = 4;\n"
+     "    if (vk_format == VK_FORMAT_R16G16B16A16_UNORM ||\n"
+     "        vk_format == VK_FORMAT_R16G16B16A16_SFLOAT ||\n"
+     "        vk_format == VK_FORMAT_R16G16B16A16_SNORM) {\n"
+     "      pixel_bytes = 8;\n"
+     "    }\n"
+     "    const char* dir = std::getenv(\"DAI_HOST_SHOT_DIR\");\n"
+     "    char name[64];\n"
+     "    std::snprintf(name, sizeof(name), \"/shot-%03u.raw\", dai_index);\n"
+     "    const std::string path = std::string(dir ? dir : \".\") + name;\n"
+     "    if (FILE* file = std::fopen(path.c_str(), \"wb\")) {\n"
+     "      const uint32_t header[4] = {0x53494144u, width, height, uint32_t(vk_format)};\n"
+     "      std::fwrite(header, sizeof(header), 1, file);\n"
+     "      std::fwrite(mapping, size_t(width) * height * pixel_bytes, 1, file);\n"
+     "      std::fclose(file);\n"
+     "      XELOGI(\"DAI shot {}: {}x{}, guest format {}, VkFormat {}, at {:.1f} s -> {}\",\n"
+     "             dai_index, width, height, uint32_t(format), uint32_t(vk_format), dai_now,\n"
+     "             path);\n"
+     "    }\n"
+     "    dfn.vkUnmapMemory(device, memory);\n"
+     "  }\n"
+     "  ++dai_index;\n"
+     "  dfn.vkDestroyBuffer(device, buffer, nullptr);\n"
+     "  dfn.vkFreeMemory(device, memory, nullptr);\n"
+     "  return true;\n"
+     "}\n"
+     "\n"
+     "void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,\n"),
+    ("xenia/gpu/vulkan/vulkan_texture_cache.h", "DAI: the swap texture's image kept",
+     "                                 xenos::TextureFormat& format_out);\n",
+     "                                 xenos::TextureFormat& format_out);\n"
+     "  // DAI: the image and host format of the last swap texture (headless capture).\n"
+     "  VkImage dai_swap_image_ = VK_NULL_HANDLE;\n"
+     "  VkFormat dai_swap_format_ = VK_FORMAT_UNDEFINED;\n"),
+    (VTC_C, "DAI: the swap texture's image kept",
+     "  format_out = key.format;\n"
+     "  return texture_view;\n"
+     "}\n",
+     "  format_out = key.format;\n"
+     "  dai_swap_image_ = texture->image();\n"
+     "  dai_swap_format_ = host_formats_[uint32_t(key.format)].format_unsigned.format;\n"
+     "  return texture_view;\n"
+     "}\n"),
 ]
 
 

@@ -28,6 +28,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <vector>
+#include <mutex>
 
 #include "ppc_recomp_shared.h"
 #include "warden_game_library.h"
@@ -144,8 +146,17 @@ constexpr uint32_t kStackGranularity = 0x10000;
 
 // The thread's kernel structures (warden_guest.h). thread_local like the context.
 thread_local uint32_t t_pcr = 0;
+}  // namespace
+void NoteGuestThreadForPriority(uint32_t kthread);  // warden_imports_misc.cc
+void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread);
+namespace {
 thread_local uint32_t t_kthread = 0;
 thread_local uint32_t t_tls = 0;
+
+// Every attached thread's TLS block. Thread blocks are never freed, so the list only
+// grows; KeTlsAlloc/KeTlsFree clear a slot in all of them (ForEachGuestTls).
+std::mutex g_tls_blocks_mutex;
+std::vector<uint32_t> g_tls_blocks;
 
 // The executable's thread-local storage parameters, from its XEX header.
 uint32_t g_tls_slot_count = 64;
@@ -225,6 +236,10 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   t_pcr = block;
   t_kthread = block + kThreadBlockKThread;
   t_tls = block + kThreadBlockTls;
+  {
+    std::lock_guard<std::mutex> lock(g_tls_blocks_mutex);
+    g_tls_blocks.push_back(t_tls);
+  }
   t_context = new PPCContext{};
   // The stack is guest memory, not a host allocation: the title stores guest
   // addresses into it and hands them to its own code.
@@ -232,9 +247,16 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   // r13 is the PCR on the console, and the title reads through it: its TLS, its
   // KTHREAD (thread id), the core it is on.
   t_context->r13.u64 = t_pcr;
+  // The FPSCR's host copy starts as the thread's own control register: a zero one,
+  // written back by the title's first mtfsf, would clear x86's exception masks and
+  // turn its first float divide by zero into SIGFPE (DAI Phase 2, Linux host). On
+  // arm64 a zero FPCR enables no traps, so the phone never showed it.
+  t_context->fpscr.loadFromHost();
   t_stack_top = stack_top;
   // msr has a default in the struct; everything else starts zero, which is what a
   // thread entered from the loader sees.
+  NoteGuestThreadForPriority(t_kthread);
+  ApplyHostAffinity(t_kthread, base[t_pcr + 0x10C]);
   XELOGI("guest thread attached: {} (stack top {:08X}, pcr {:08X}, thread id {:X})",
          name ? name : "?", stack_top, t_pcr, thread_id);
   SetGuestTraceThreadName(name ? name : "?");
@@ -291,7 +313,11 @@ uint32_t GuestTlsDataSize() { return g_tls_data_size; }
 uint32_t AllocateGuestThreadBlock() {
   uint32_t block = 0;
   uint32_t got = 0;
-  if (AllocateGuestMemory(0, kThreadBlockSize, 0x1000, block, got) != 0 || !block) {
+  // 64 KB aligned, so the PCR's address has bit 15 clear, as every console PCR does:
+  // the kernel and titles mask interrupts with "mtmsrd r13,1", which copies r13's
+  // bit 15 into MSR[EE]. A PCR at xxxx8000-xxxxF000 turned that into "enable", so
+  // those threads' interrupt-masked sections were never exclusive (DAI Phase 2).
+  if (AllocateGuestMemory(0, kThreadBlockSize, 0x10000, block, got) != 0 || !block) {
     return 0;
   }
   if (uint8_t* base = GuestMemoryBase()) {
@@ -303,6 +329,15 @@ uint32_t AllocateGuestThreadBlock() {
 uint32_t CurrentGuestPcr() { return t_pcr; }
 uint32_t CurrentGuestKThread() { return t_kthread; }
 uint32_t CurrentGuestTls() { return t_tls; }
+
+void ClearGuestTlsSlotOnAllThreads(uint32_t slot) {
+  uint8_t* base = GuestMemoryBase();
+  if (!base || slot >= g_tls_slot_count) return;
+  std::lock_guard<std::mutex> lock(g_tls_blocks_mutex);
+  for (const uint32_t tls : g_tls_blocks) {
+    std::memset(base + tls + g_tls_data_size + slot * 4, 0, 4);
+  }
+}
 
 uint32_t RunGuestThread(const char* name, uint32_t stack_size, uint32_t xapi_thread_startup,
                         uint32_t start_address, uint32_t start_context,

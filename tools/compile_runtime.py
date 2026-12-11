@@ -155,9 +155,22 @@ EXCLUDE_DEFERRED = [
 ]
 
 
+# DAI Phase 2's Linux host: what is Android's alone, and Xenia's GTK init (the host is
+# headless until it draws).
+EXCLUDE_LINUX = [
+    (re.compile(r"_android\.cc$"), "Android-only (JNI, bionic, ANativeWindow)"),
+    (re.compile(r"main_init_posix\.cc$"), "GTK initialisation for Xenia's desktop apps"),
+]
+LINUX = False
+
+
 def excluded(path):
     """Return (reason, kind) if this source is not part of the Android build."""
     rel = path.as_posix()
+    if LINUX:
+        for pattern, reason in EXCLUDE_LINUX:
+            if pattern.search(rel):
+                return reason, "platform"
     for pattern, reason in EXCLUDE_PLATFORM:
         if pattern.search(rel):
             return reason, "platform"
@@ -214,7 +227,21 @@ def host_cmd(src, obj):
     return args, cl
 
 
-TARGETS = {"android": android_cmd, "host": host_cmd}
+def linux_cmd(src, obj):
+    # DAI Phase 2: the host the boot is first tried on (docs/DAI-PLAN.md) - desktop
+    # Linux x86-64, the same POSIX shape as Android. clang++ from PATH (DAI_CXX picks
+    # another).
+    cc = os.environ.get("DAI_CXX") or shutil.which("clang++")
+    args = [str(cc), "-c", "-std=c++20", "-O1", "-fPIC", "-fexceptions", "-frtti",
+            "-march=x86-64-v3", "-w",
+            "-ferror-limit=4", "-fno-caret-diagnostics", "-fno-color-diagnostics"]
+    for inc in INCLUDES:
+        args += ["-I", str(inc)]
+    args += ["-o", str(obj), str(src)]
+    return args, cc
+
+
+TARGETS = {"android": android_cmd, "host": host_cmd, "linux": linux_cmd}
 
 
 def sources(scope, only, apply_selection=True):
@@ -297,7 +324,7 @@ def classify(output):
 
 def main():
     ap = argparse.ArgumentParser(description="Compile the grafted Xenia runtime")
-    ap.add_argument("--target", default="android", choices=["android", "host"])
+    ap.add_argument("--target", default="android", choices=["android", "host", "linux"])
     ap.add_argument("--scope", default="vulkan", choices=["vulkan", "device", "android", "all"],
                     help="vulkan = the graft only; android = whole tree with "
                          "platform selection applied; all = no selection (diagnostic)")
@@ -306,6 +333,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=0)
     a = ap.parse_args()
 
+    global LINUX
+    LINUX = a.target == "linux"
     if not TREE.is_dir():
         print("error: no assembled tree. run: python tools/assemble_runtime.py", file=sys.stderr)
         return 1

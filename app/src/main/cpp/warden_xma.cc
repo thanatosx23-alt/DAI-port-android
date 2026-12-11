@@ -593,6 +593,35 @@ PPC_FUNC(__imp__XMADisableContext) {
   ctx.r3.u64 = result;
 }
 
+// HRESULT XMASetInputBuffer0/1(void* context, void* buffer, DWORD packet_count)
+//
+// A new input buffer for one of the context's two: its physical address and packet
+// count, as XMAInitializeContext sets them (Inquisition calls these after the A press,
+// for the start menu's sound).
+static void SetInputBuffer(uint32_t address, uint32_t which, uint32_t buffer,
+                           uint32_t packets) {
+  WithContext(address, [&](uint8_t* context, Slot* slot) {
+    StoreWord(context + 4 * (which ? kInputBuffer1PtrDword : kInputBuffer0PtrDword),
+              ToPhysical(buffer));
+    SetBits(context, which ? kInputBuffer1PacketCount : kInputBuffer0PacketCount, packets);
+    if (slot) {
+      slot->input_guest[which] = buffer;
+    }
+  });
+}
+
+PPC_FUNC(__imp__XMASetInputBuffer0) {
+  (void)base;
+  SetInputBuffer(ctx.r3.u32, 0, ctx.r4.u32, ctx.r5.u32);
+  ctx.r3.u64 = 0;
+}
+
+PPC_FUNC(__imp__XMASetInputBuffer1) {
+  (void)base;
+  SetInputBuffer(ctx.r3.u32, 1, ctx.r4.u32, ctx.r5.u32);
+  ctx.r3.u64 = 0;
+}
+
 PPC_FUNC(__imp__XMASetInputBuffer0Valid) {
   Count(kSetIn0);
   (void)base;

@@ -43,9 +43,8 @@
 #include "xenia/base/logging.h"
 #include "xenia/memory.h"
 
-#if defined(__ANDROID__)
+// On Android the system's; on the DAI Phase 2 Linux host, tools/dai/host/shim's (stderr).
 #include <android/log.h>
-#endif
 
 namespace xe {
 
@@ -270,14 +269,26 @@ bool DaoWatchFault(void* host_address, void* context) {
 
 namespace {
 
-// Re-protects one page in all three views. Called with State::mutex held, and from
-// the fault path - so it does no allocation and no logging.
-void ProtectPageInAllViews(uint8_t* membase, uint32_t page, int protection) {
+// Re-protects pages in all three views. Called with State::mutex held, and from
+// the fault path - so it does no allocation and no logging. False if any mprotect
+// failed: each watched page splits its views' mappings, and past the kernel's
+// vm.max_map_count (65530 by default) mprotect fails with ENOMEM - a page that then
+// cannot be made writable again faults forever (DAI Phase 2, Vulkan on the host).
+bool ProtectPagesInAllViews(uint8_t* membase, uint32_t page, uint32_t count,
+                            int protection) {
   const uint32_t offset = page * kPageSize;
-  mprotect(membase + kViewA + offset, kPageSize, protection);
-  mprotect(membase + kViewC + offset, kPageSize, protection);
-  mprotect(membase + kViewE + kViewEOffset + offset, kPageSize, protection);
+  const size_t length = size_t(count) * kPageSize;
+  bool ok = mprotect(membase + kViewA + offset, length, protection) == 0;
+  ok = mprotect(membase + kViewC + offset, length, protection) == 0 && ok;
+  ok = mprotect(membase + kViewE + kViewEOffset + offset, length, protection) == 0 && ok;
+  return ok;
 }
+
+bool ProtectPageInAllViews(uint8_t* membase, uint32_t page, int protection) {
+  return ProtectPagesInAllViews(membase, page, 1, protection);
+}
+
+std::atomic<uint32_t> g_watch_block_releases{0};
 
 void FaultHandler(int signal_number, siginfo_t* info, void* context) {
   // BUG-052: a write to a page under the investigation's write watch.
@@ -322,16 +333,20 @@ Memory::Memory() {
   // One reservation for the whole guest address space, so that membase + A is valid
   // for every A without per-region bookkeeping. MAP_NORESERVE because almost none of
   // it is ever touched, and committing 4 GiB up front on a handheld would be absurd.
+  // DAI Phase 2: plus a page past the 4 GiB - the 0xE0000000 view starts 0x1000 in, so
+  // its last page lies at 0x100000000, and MAP_FIXED would otherwise put it over
+  // whatever the host mapped next (on the Linux host, a malloc arena: heap corruption).
+  constexpr size_t kReservationSize = kGuestAddressSpace + 0x10000;
   void* reservation =
-      mmap(nullptr, kGuestAddressSpace, PROT_READ | PROT_WRITE,
+      mmap(nullptr, kReservationSize, PROT_READ | PROT_WRITE,
            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (reservation == MAP_FAILED) {
     XELOGE("could not reserve {} bytes of guest address space: {}",
-           kGuestAddressSpace, strerror(errno));
+           kReservationSize, strerror(errno));
     return;
   }
   state_->reservation = reservation;
-  state_->reservation_size = kGuestAddressSpace;
+  state_->reservation_size = kReservationSize;
   virtual_membase_ = static_cast<uint8_t*>(reservation);
   physical_membase_ = virtual_membase_ + kViewA;
 
@@ -491,7 +506,12 @@ void Memory::EnablePhysicalMemoryAccessCallbacks(
     // Read-only, so the next guest write faults and the GPU learns its copy is
     // stale. This is the whole mechanism: without it the renderer caches guest data
     // and never finds out it changed.
-    ProtectPageInAllViews(virtual_membase_, page, PROT_READ);
+    if (!ProtectPageInAllViews(virtual_membase_, page, PROT_READ)) {
+      // Out of mappings: the page stays writable (best effort), so it is not counted
+      // as watched - a fault on it is then handled as a race rather than fatal.
+      ProtectPageInAllViews(virtual_membase_, page, PROT_READ | PROT_WRITE);
+      state_->page_watched[page] = 0;
+    }
   }
 }
 
@@ -639,6 +659,7 @@ bool Memory::HandleAccessViolation(void* host_address, bool is_write) {
     return false;
   }
   const uint32_t page = physical_address / kPageSize;
+  uint32_t release_first = 0, release_count = 0;
 
   std::vector<InvalidationCallback> callbacks;
   {
@@ -666,18 +687,45 @@ bool Memory::HandleAccessViolation(void* host_address, bool is_write) {
       if (++state_->page_retries[page] > 16) {
         return false;
       }
-      ProtectPageInAllViews(virtual_membase_, page, PROT_READ | PROT_WRITE);
       g_watched_write_races.fetch_add(1, std::memory_order_relaxed);
-      return true;
+      if (ProtectPageInAllViews(virtual_membase_, page, PROT_READ | PROT_WRITE)) {
+        return true;
+      }
     }
     state_->page_watched[page] = 0;
-    ProtectPageInAllViews(virtual_membase_, page, PROT_READ | PROT_WRITE);
+    if (!ProtectPageInAllViews(virtual_membase_, page, PROT_READ | PROT_WRITE)) {
+      // Out of mappings (see ProtectPagesInAllViews): the whole 2 MiB block around
+      // the page - then 32 MiB - is made writable in one call per view, which merges
+      // its mappings back into one, and every watched page in it is released.
+      for (uint32_t block_pages : {512u, 8192u}) {
+        release_first = page & ~(block_pages - 1);
+        release_count = std::min(block_pages, kPageCount - release_first);
+        if (ProtectPagesInAllViews(virtual_membase_, release_first, release_count,
+                                   PROT_READ | PROT_WRITE)) {
+          break;
+        }
+        release_count = 0;
+      }
+      if (!release_count) {
+        return false;
+      }
+      for (uint32_t p = release_first; p < release_first + release_count; ++p) {
+        state_->page_watched[p] = 0;
+        state_->page_retries[p] = 0;
+      }
+      g_watch_block_releases.fetch_add(1, std::memory_order_relaxed);
+    }
     callbacks = state_->invalidation_callbacks;
   }
 
   for (const InvalidationCallback& entry : callbacks) {
     if (entry.callback) {
-      entry.callback(entry.context, page * kPageSize, kPageSize, false);
+      if (release_count) {
+        entry.callback(entry.context, release_first * kPageSize, release_count * kPageSize,
+                       false);
+      } else {
+        entry.callback(entry.context, page * kPageSize, kPageSize, false);
+      }
     }
   }
   g_watched_write_faults.fetch_add(1, std::memory_order_relaxed);

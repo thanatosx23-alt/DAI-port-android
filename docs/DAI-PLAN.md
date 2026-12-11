@@ -285,6 +285,52 @@ be built: XenonAnalyse for the first pass, then iterating on recompile errors an
 `tools/find_missed_switches.py`'s findings. Upstream's `tools/recompile.py` is the
 driver to adapt (`config/DAO*.toml` become this title's).
 
+**Started (2026-12): `tools/dai/recomp_setup.py`.** It makes the starting point from your
+own disc, all under `work/dai/` (git ignores it; nothing there is ever committed):
+
+1. `extract <disc.iso>` copies the title's executables (every `.xex` outside
+   `$SystemUpdate` with title ID 45410997: `Default.xex`, `DA3.Main.xex`, `DA3.Splash.xex`,
+   `Engine.BuildInfo.xex`) to `work/dai/xex/` and records their SHA-1s, versions and
+   image ranges in `work/dai/manifest.json`. Overlapping image ranges are reported, since
+   two modules would then share `sub_` names. Step 0 measured none.
+2. `config` loads each with the app's loader and writes `work/dai/config/<module>.toml`.
+   It finds the eight register save and restore helpers by their whole instruction runs,
+   and lists the candidates when there is more than one. Every optimisation is off, and
+   `skip_lr` stays off (the exception search above needs it). `longjmp` and `setjmp` are
+   left for hand work.
+3. `analyse --bin <XenonAnalyse>` writes each module's jump tables, and
+   `recompile --bin <XenonRecomp>` writes `work/dai/ppc/<module>/`. XenonRecomp reads LZX
+   executables itself.
+4. `status` says which step is next.
+
+Tested on a synthetic disc by `test_recomp_setup`, with stand-ins for the two programs.
+XenonRecomp and XenonAnalyse are built as upstream's `docs/TOOLCHAIN.md` describes.
+
+**First run on the real discs (2026-12-06).** Every step worked on all four modules.
+Default and Engine.BuildInfo recompiled clean; DA3.Main left 2,511 instructions
+unrecognized and DA3.Splash 4,702, about 60 forms in all, mostly VMX
+([`data/dai-recompile-gaps.md`](data/dai-recompile-gaps.md)). The six helpers not
+found in the two small modules are not referenced.
+
+**Those instructions are now added** by `tools/patch_xenonrecomp.py`'s "DAI Phase 1
+instructions" group (every form in the two tables, plus the CR6 result of `vcmpgtub.`
+and `vcmpgtuh.`). `tools/dai/test_vmx_ops.py` checks each one end to end: it encodes the
+instruction, has a built XenonRecomp translate it, compiles and runs the result, and
+compares it with a big-endian PowerPC model on random and edge inputs (5,824 checks of 60
+forms pass). The second recompile left no unrecognized instruction; a second group then
+took its last warnings (55 `vpkd3d128` float16_4 packs with other pack/shift fields and
+one `rlwimi.`), checked the same way, also built for arm64 and run under qemu
+(`test_vmx_ops.py --aarch64`: the same 7,360 checks pass through simde's NEON path).
+
+**Compiling it for arm64:** `recomp_setup.py compile --target arm64-win` compiles every
+generated file (no linking) with clang-cl for aarch64-pc-windows-msvc against the xwin
+winsysroot: the phone's instruction set and simde's NEON path, without the NDK.
+`--target android` does the same with the NDK's clang once it is installed. An
+interrupted run resumes. First run (2026-12-06): all 804 files of the four modules
+compiled for arm64 at -O2 with no error, in about 6 minutes, and the same with the NDK
+r28c (`--target android`): no error, about 7 minutes. Phase 1's "compiles for arm64" is
+met. Still to do in it: `longjmp`/`setjmp`.
+
 Done when: XenonRecomp emits C++ for the whole image and it compiles for arm64.
 
 ## Phase 2 - host boot (no Android)
@@ -297,7 +343,72 @@ manages its own heaps and is likely to use physical-memory APIs harder than Orig
 
 Done when: the title screen draws on the host.
 
+**Where it stands (2026-12-11).** On the Linux host, with Xenia's Vulkan backend
+running headless (`DAI_HOST_GPU=vulkan`, Mesa's software rasteriser), the game boots
+from the launcher to the main menu, through character creation and the world state
+screen, loads Frostback Mountains, plays the whole opening cinematic and reaches the
+first in-game area. 25-minute runs finish with no crash, peak memory 3.3 GB. Phase 2's
+"title screen draws" goal is passed. It is not on Android yet, and the picture is
+wrong: lighting is far too dark and skin comes out blue (Phase 3).
+
+How it got there, in order, with the bug each step fixed:
+
+| Reached | Fix (shared runtime unless noted) |
+|---|---|
+| Frostbite's file system and settings | game data reads through the host's file layer; stand-in content packages |
+| Main menu without random crashes | `NtDuplicateObject` now accepts the current-thread pseudo-handle: DA3.Main's 32 per-thread scratch arenas all fell to arena 0, so threads shared zlib and job memory (bcf3c4e) |
+| Steady loading | PCRs below bit 15 so `mtmsrd r13,1` masks interrupts; interrupts respect masked sections (569b32a); real memory barriers and reservations (b777fe3, dd8911a) |
+| Past the 135 s GPU stall | Vulkan mode with memexport readback that writes back only the dwords a draw changed (35063f8, 74235f7); the GPU write watch survives `vm.max_map_count` (4b6d804) |
+| Flat memory, no stalls | the headless swap still closes each frame (12c2db8) |
+| Video, sound calls | jump tables with a copied index (e70cc69); XMA input buffers, silent XMA (7e30b6e) |
+| Character creation | decommitted guest pages come back zero-filled (c50a4cd) |
+| **Frostback Mountains loads** | `KeTlsAlloc`/`KeTlsFree` clear the slot on every thread, not only the caller's: DA3.Main's small-block pools keep a per-thread cache in a TLS slot, and a new pool that got a dead pool's slot back found the dead pool's freed caches on the other threads, so two threads handed out the same blocks (069583f) |
+
+Tools that found these, all in `tools/dai/host/` and off unless asked for:
+`WARDEN_READ_LOG` + `pack_reads.py` (replay a run's file reads on another machine,
+game data never leaves the player's machines except as that private pack),
+`DAI_HOST_SHOT_EVERY` (headless screenshots), the DA3.Main heap checker
+(`DAI_HOST_HEAPCHECK`), pool and allocator watches (`DAI_HOST_POOLWATCH`,
+`DAI_HOST_ALLOCWATCH`), loader and race watches (`DAI_HOST_OPWATCH`,
+`DAI_HOST_RACEWATCH`), `DAI_HOST_SNAPSHOT` (every guest thread's state at exit).
+
+**Next:** the dark/blue lighting, from a replay of the opening cinematic, then playing
+on into the level.
+
+**Where it stood (2026-12-06).** The host is Linux x86-64 (`tools/dai/host/`,
+`build_host.py`): the runtime tree, the console layer less its Android-only files, and
+the four modules' code linked into one program, `dai_host <game folder>`, with no
+window, GPU or sound yet. Imports nobody wrote are weak stubs that log their first call;
+symbols of the parts left out are traps that name themselves if called.
+
+- The launcher (default.xex) runs, loads DA3.Splash.xex through `XexLoadImage`, runs its
+  DllMain and calls its entry. The splash starts its threads, polls the pads, sets up
+  the ring buffer and presents frames (`VdSwap`, completed at the next vblank since
+  there is no GPU), and its worker finishes its first job.
+- Found and fixed on the way, all in shared code:
+  - **Guest memory:** the 0xE0000000 view ran a page past the 4 GiB reservation and
+    corrupted the host's heap (`warden_memory.cc`).
+  - **FPU traps:** a new guest thread's FPSCR copy started at zero; on x86 that unmasked
+    every FP exception (`warden_guest.cc`).
+  - **Build check:** the launcher's entry points start with `mflr r12` at 44%, under
+    the Origins threshold (`warden_boot.cc`).
+  - **Jump tables:** XenonAnalyse found none in any module, because this compiler
+    orders a table's instructions differently. A new group in
+    `tools/patch_xenonrecomp.py` follows each `bctr` instead: Main 330 tables, Splash
+    113, Default 1. XenonRecomp then merges the case blocks it had split into
+    functions of their own back into their switch's function (1,535 in Main, 108 in
+    Splash).
+  - 35 `bctr`s with a bound are still not followed (Main 32, Splash 3).
+- **Next:** the splash's JPEG decoder (libjpeg's `read_markers`) meets a marker it does
+  not know, and calls its error handler through a null pointer. Then DA3.Main.
+
 ## Phase 3 - GPU
+
+**Started on the host (2026-12-11).** Xenia's Vulkan backend draws the menus, the
+loading screens and the cinematic correctly in shape, but in 3D scenes lighting is far
+too dark and skin is blue. Not yet known whether it is a format, a resolve or a
+software-rasteriser difference; a replay of the opening cinematic is being made so it
+can be tested off the player's machine.
 
 Xenia's Vulkan backend, as grafted by upstream (docs/GRAFT.md, EDRAM.md), with
 Inquisition's render targets, formats and shaders. Upstream's per-area fixes do not
