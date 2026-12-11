@@ -6675,6 +6675,51 @@ EDITS = [
      "    readback_mode = ReadbackResolveMode::kFull;\n"
      "  }\n"
      "  if (readback_mode == ReadbackResolveMode::kDisabled || !written_length) {\n"),
+    # DAI lighting (2026-12-11): the scene renders 20-50x too dark. DAI resolves its
+    # adapted scene luminance to a tiny 8x8 k_16_16_16_16_FLOAT target that no later
+    # draw samples, so the CPU most likely reads it to set the exposure - and with
+    # readback_resolve "none" it never sees it. DAO_HACK_READBACK_SMALL=<bytes> reads
+    # back in full every resolve that writes at most that many bytes (a few a frame,
+    # each a short wait), and logs the first 64 of them.
+    (VCP_C, "DAI: small resolves read back (DAO_HACK_READBACK_SMALL)",
+     "  if (readback_mode == ReadbackResolveMode::kDisabled || !written_length) {\n"
+     "    return true;\n"
+     "  }\n"
+     "\n"
+     "  {\n"
+     "    // Skip all the GPU readback work if the destination memory isn't\n",
+     "  // DAI (lighting): DAO_HACK_READBACK_SMALL=<bytes> - small resolves read back.\n"
+     "  {\n"
+     "    static const uint32_t dai_readback_small = [] {\n"
+     "      const char* v = std::getenv(\"DAO_HACK_READBACK_SMALL\");\n"
+     "      return v ? uint32_t(std::strtoul(v, nullptr, 0)) : uint32_t(0);\n"
+     "    }();\n"
+     "    if (dai_readback_small && written_length &&\n"
+     "        written_length <= dai_readback_small) {\n"
+     "      readback_mode = ReadbackResolveMode::kFull;\n"
+     "      static std::atomic<int> dai_logged{0};\n"
+     "      if (dai_logged.fetch_add(1, std::memory_order_relaxed) < 64) {\n"
+     "        XELOGI(\"DAI readback small: {:08X}+{:X} (dest pitch {:08X})\",\n"
+     "               written_address, written_length,\n"
+     "               register_file_->values[XE_GPU_REG_RB_COPY_DEST_PITCH]);\n"
+     "      }\n"
+     "    }\n"
+     "  }\n"
+     "  if (readback_mode == ReadbackResolveMode::kDisabled || !written_length) {\n"
+     "    return true;\n"
+     "  }\n"
+     "\n"
+     "  {\n"
+     "    // Skip all the GPU readback work if the destination memory isn't\n"),
+    (VCP_C, "DAI: a readback skipped for unwritable memory is logged",
+     "    if (!memory_accessible) {\n      return true;\n",
+     "    if (!memory_accessible) {\n"
+     "      static std::atomic<int> dai_skip_logged{0};\n"
+     "      if (dai_skip_logged.fetch_add(1, std::memory_order_relaxed) < 16) {\n"
+     "        XELOGW(\"DAI readback skipped, guest memory not writable: {:08X}+{:X}\",\n"
+     "               written_address, written_length);\n"
+     "      }\n"
+     "      return true;\n"),
     # PLAN 9.16 (1080p): files/hack-edram-map holding a number N - the render targets of
     # the next N updates whose targets change, one line each (base, pitch, MSAA, format,
     # the range the cache gives each), and every resolve meanwhile: which pass of a
