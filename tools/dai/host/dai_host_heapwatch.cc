@@ -14,6 +14,7 @@
 // The wrappers replace the generated code's weak aliases (PPC_WEAK_FUNC), so calls
 // from the game land here first; the real functions are their __imp__ names.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +28,8 @@
 
 #include "ppc_context.h"
 #include "warden_guest.h"
+#include "warden_objects.h"
+#include "warden_threads.h"
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -256,6 +259,28 @@ void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t
              const char* how) {
   Watch& w = W();
   if (!p || (!w.check && w.ranges.empty())) return;
+  {
+    static std::mutex seen_mutex;
+    static std::map<uint32_t, uint32_t> seen;  // heap -> lock pointer last reported
+    const uint32_t cs = Load32(base, heap + 2276);
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    auto it = seen.find(heap);
+    if (it == seen.end() || it->second != cs) {
+      seen[heap] = cs;
+      fprintf(stderr, "dai_host: heapwatch heap %08X lock %08X flag %02X\n", heap, cs,
+              base[heap + 2143]);
+    }
+  }
+  if (p < 0x10000u || p > 0xFFFF0000u) {
+    static int bad = 0;
+    if (bad++ < 10) {
+      fprintf(stderr, "dai_host: heapwatch BAD ALLOC heap %08X -> %08X request %X (%s)\n", heap, p,
+              request, how);
+      PrintChain("by", Capture(ctx, base));
+      DumpBytes(base, heap, 128);
+    }
+    return;
+  }
   const uint32_t size = ChunkSize(base, p);
   if ((p & 7) && w.check && strcmp(how, "alloc") != 0) {
     static std::atomic<int> n{0};
@@ -718,12 +743,16 @@ void CheckCopy(PPCContext& ctx, uint8_t* base, const char* what) {
 
 }  // namespace
 
+void CheckCopyIntoFreedPoolBlock(PPCContext& ctx, uint8_t* base, const char* what);
+
 PPC_FUNC(DA3_Main_sub_844F0830) {
+  CheckCopyIntoFreedPoolBlock(ctx, base, "memcpy");
   if (CopyCheckOn()) CheckCopy(ctx, base, "memcpy");
   __imp__DA3_Main_sub_844F0830(ctx, base);
 }
 
 PPC_FUNC(DA3_Main_sub_844F0D60) {
+  CheckCopyIntoFreedPoolBlock(ctx, base, "memmove");
   if (CopyCheckOn()) CheckCopy(ctx, base, "memmove");
   __imp__DA3_Main_sub_844F0D60(ctx, base);
 }
@@ -977,6 +1006,15 @@ PPC_FUNC(DA3_Main_sub_8354B4A0) {
   const uint32_t p = ctx.r3.u32;
   if (!p || !size) return;
   const uint32_t type = Load32(base, allocator + 4);
+  if ((p & 3) || p < 0x40000000u || p >= 0x80000000u) {
+    static int bad = 0;
+    if (bad++ < 20) {
+      fprintf(stderr, "dai_host: allocwatch BAD ALLOC allocator %08X (type %u) size %X -> %08X\n",
+              allocator, type, size, p);
+      PrintChain("by", c);
+      DumpBytes(base, allocator, 64);
+    }
+  }
   std::lock_guard<std::mutex> lock(d.mutex);
   d.freed.erase(d.freed.lower_bound(p), d.freed.lower_bound(p + size));
   auto first = d.live.lower_bound(p);
@@ -1045,4 +1083,377 @@ PPC_FUNC(DA3_Main_sub_8354B550) {
     }
   }
   __imp__DA3_Main_sub_8354B550(ctx, base);
+}
+
+// ---------------------------------------------------------------- small-block pool
+//
+// Cloud runs 38/41: allocator 84C536D0 (type 4) handed out 02E66781, 00000128,
+// 00000007, FFFFFFFF for 8..A8-byte requests while the mspace behind it was fine. Small
+// requests go to its small-block pool (allocator + 2384; mode [allocator+4080] 1:
+// alloc 83524878(pool, size, align, out), free 83523950(pool, ptr)): 16 KiB pages of
+// one block size (the page's first word), 48-byte buckets from pool + 16 with a lock
+// at +0, the free list head at +32 (linked through each free block's first word).
+// DAI_HOST_POOLWATCH=1 fills freed blocks (after the link word) with 0xFB and checks,
+// when the block is handed out again, that the link word and the fill are untouched.
+
+namespace {
+
+struct PoolWatch {
+  bool on = false;
+  std::mutex mutex;
+  struct Freed {
+    uint32_t next = 0;
+    uint32_t size = 0;
+    uint32_t pool = 0;
+    Chain by;
+  };
+  std::map<uint32_t, Freed> freed;
+  int reports = 0;
+};
+
+PoolWatch& P() {
+  static PoolWatch* p = [] {
+    auto* p = new PoolWatch;
+    const char* s = getenv("DAI_HOST_POOLWATCH");
+    p->on = s && *s && strcmp(s, "0") != 0;
+    if (p->on) fprintf(stderr, "dai_host: poolwatch on\n");
+    return p;
+  }();
+  return *p;
+}
+
+uint32_t PoolBlockSize(uint8_t* base, uint32_t pool, uint32_t p) {
+  const uint32_t start = Load32(base, pool), size = Load32(base, pool + 4);
+  const uint32_t off = p - start;
+  if (off >= size) return 0;
+  return Load32(base, start + (off & ~0x3FFFu));
+}
+
+}  // namespace
+
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_83523950);
+PPC_FUNC(DA3_Main_sub_83523950) {
+  PoolWatch& w = P();
+  const uint32_t pool = ctx.r3.u32, p = ctx.r4.u32;
+  uint32_t size = 0;
+  Chain c;
+  if (w.on && p) {
+    c = Capture(ctx, base);
+    size = PoolBlockSize(base, pool, p);
+    // Fill before the block goes back on the list: until then it is still its owner's.
+    if (size >= 8 && size <= 256) memset(base + p + 4, 0xFB, size - 4);
+  }
+  __imp__DA3_Main_sub_83523950(ctx, base);
+  if (!w.on || !p || size < 8 || size > 256) return;
+  std::lock_guard<std::mutex> lock(w.mutex);
+  PoolWatch::Freed f;
+  f.next = Load32(base, p);  // (a pop between the free and here can make this stale)
+  f.size = size;
+  f.pool = pool;
+  f.by = c;
+  w.freed[p] = f;
+}
+
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_83524878);
+PPC_FUNC(DA3_Main_sub_83524878) {
+  PoolWatch& w = P();
+  __imp__DA3_Main_sub_83524878(ctx, base);
+  if (!w.on) return;
+  const uint32_t p = ctx.r3.u32;
+  if (!p) return;
+  std::lock_guard<std::mutex> lock(w.mutex);
+  auto it = w.freed.find(p);
+  const bool bad_address = (p & 3) || p < 0x40000000u || p >= 0x80000000u;
+  if (it == w.freed.end()) {
+    if (bad_address && w.reports < 30) {
+      ++w.reports;
+      fprintf(stderr, "dai_host: poolwatch BAD BLOCK %08X handed out (never freed here)\n", p);
+      PrintChain("by", Capture(ctx, base));
+    }
+    return;
+  }
+  const PoolWatch::Freed f = it->second;
+  w.freed.erase(it);
+  const uint32_t next = Load32(base, p);
+  uint32_t first_bad = 0, bad_count = 0;
+  for (uint32_t i = 4; i < f.size; ++i) {
+    if (base[p + i] != 0xFB) {
+      if (!bad_count) first_bad = i;
+      ++bad_count;
+    }
+  }
+  // A page the pool rebuilds links its blocks in order again (next = p + size, or 0).
+  // The pool also relinks free blocks; only a link that is no block of this size is bad.
+  const bool link_bad = next != f.next && next != 0 &&
+                        ((next & 3) || PoolBlockSize(base, f.pool, next) != f.size);
+  if ((link_bad || bad_count) && w.reports < 30) {
+    ++w.reports;
+    fprintf(stderr, "dai_host: poolwatch WRITE AFTER FREE block %08X size %X: link %08X (was %08X), "
+            "%u fill bytes changed from +%X\n", p, f.size, next, f.next, bad_count, first_bad);
+    PrintChain("freed by", f.by);
+    PrintChain("handed out again by", Capture(ctx, base));
+    DumpBytes(base, p, f.size < 64 ? 64 : (f.size + 15) & ~15u);
+  }
+  // fill the block again so that a read of stale data stands out
+}
+
+// ---------------------------------------------------------------- small-block pool, mode 2
+//
+// Mode 2 ([allocator+4080] == 2) keeps a cache (280 B) per thread and pool, found through
+// KeTlsGetValue(slot table 84C32328[pool+1136]); 12-byte lists {head, tail, count} at
+// cache + 8. Alloc 83525528(pool, size, align, out size) returns the block; free
+// 835256D8(pool, ptr) pushes it on the calling thread's list (a full list goes back to
+// the pool via 83523DC8). Same fill-and-check as mode 1, plus: a cache must only ever
+// be used by one thread ("CACHE SHARED").
+
+namespace {
+
+uint32_t PoolCacheOfThisThread(uint8_t* base, uint32_t pool) {
+  const uint32_t tls = warden::CurrentGuestTls();
+  if (!tls) return 0;
+  const uint32_t index = Load32(base, pool + 1136);
+  if (index >= 64) return 0;
+  const uint32_t slot = Load32(base, 0x84C32328u + index * 4);
+  if (slot >= warden::GuestTlsSlotCount()) return 0;
+  return Load32(base, tls + warden::GuestTlsDataSize() + slot * 4);
+}
+
+std::map<uint32_t, long>& CacheOwners() {
+  static std::map<uint32_t, long> owners;
+  return owners;
+}
+
+void NoteCache(PPCContext& ctx, uint8_t* base, PoolWatch& w, uint32_t pool, const char* op) {
+  const uint32_t cache = PoolCacheOfThisThread(base, pool);
+  if (!cache) return;
+  const long tid = syscall(SYS_gettid);
+  auto [it, added] = CacheOwners().emplace(cache, tid);
+  if (added) {
+    const uint32_t index = Load32(base, pool + 1136);
+    fprintf(stderr, "dai_host: poolwatch cache %08X pool %08X thread %ld (%s) tls %08X slot %u "
+            "r13 %08X tls_ptr %08X\n", cache, pool, tid, warden::CurrentGuestThreadName().c_str(),
+            warden::CurrentGuestTls(), Load32(base, 0x84C32328u + index * 4), ctx.r13.u32,
+            Load32(base, ctx.r13.u32));
+  } else if (it->second != tid && w.reports < 30) {
+    ++w.reports;
+    fprintf(stderr, "dai_host: poolwatch CACHE SHARED %08X pool %08X: thread %ld (%s) %s, "
+            "owner thread %ld; tls %08X slot %u r13 %08X\n", cache, pool, tid,
+            warden::CurrentGuestThreadName().c_str(), op, it->second, warden::CurrentGuestTls(),
+            Load32(base, 0x84C32328u + Load32(base, pool + 1136) * 4), ctx.r13.u32);
+    PrintChain("by", Capture(ctx, base));
+    it->second = tid;
+  }
+}
+
+}  // namespace
+
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_835256D8);
+PPC_FUNC(DA3_Main_sub_835256D8) {
+  PoolWatch& w = P();
+  const uint32_t pool = ctx.r3.u32, p = ctx.r4.u32;
+  uint32_t size = 0;
+  Chain c;
+  if (w.on && p) {
+    c = Capture(ctx, base);
+    size = PoolBlockSize(base, pool, p);
+    if (size >= 8 && size <= 256) memset(base + p + 4, 0xFB, size - 4);
+  }
+  __imp__DA3_Main_sub_835256D8(ctx, base);
+  if (!w.on || !p || size < 8 || size > 256) return;
+  std::lock_guard<std::mutex> lock(w.mutex);
+  NoteCache(ctx, base, w, pool, "free");
+  PoolWatch::Freed f;
+  f.next = Load32(base, p);
+  f.size = size;
+  f.pool = pool;
+  f.by = c;
+  auto [it, added] = w.freed.emplace(p, f);
+  if (!added) {
+    if (w.reports < 30) {
+      ++w.reports;
+      fprintf(stderr, "dai_host: poolwatch DOUBLE FREE block %08X size %X pool %08X\n", p, size, pool);
+      PrintChain("freed before by", it->second.by);
+      PrintChain("freed again by", c);
+    }
+    it->second = f;
+  }
+}
+
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_83525528);
+PPC_FUNC(DA3_Main_sub_83525528) {
+  PoolWatch& w = P();
+  const uint32_t pool = ctx.r3.u32;
+  // The list this request pops from, and its head before the call.
+  uint32_t entry = 0, head_before = 0, count_before = 0;
+  uint8_t cache_before[280];
+  uint32_t cache = 0;
+  if (w.on) {
+    const uint32_t align = ctx.r5.u32 ? ctx.r5.u32 : 1;
+    const uint32_t rounded = (ctx.r4.u32 + align - 1) & ~(align - 1);
+    if (rounded && rounded <= 256) {
+      const uint32_t idx = rounded < 29 ? (rounded - 1) >> 2 : ((rounded - 1) >> 4) + 6;
+      cache = PoolCacheOfThisThread(base, pool);
+      if (cache) {
+        entry = cache + 8 + idx * 12;
+        head_before = Load32(base, entry);
+        count_before = Load32(base, entry + 8);
+        memcpy(cache_before, base + cache, sizeof(cache_before));
+      }
+    }
+  }
+  __imp__DA3_Main_sub_83525528(ctx, base);
+  if (!w.on) return;
+  const uint32_t p = ctx.r3.u32;
+  if (!p) return;
+  std::lock_guard<std::mutex> lock(w.mutex);
+  NoteCache(ctx, base, w, pool, "alloc");
+  if (entry && p == head_before) {
+    // The block just popped carried the list on: its link is the new head. With the count
+    // at zero the link must be 0, else something wrote it while the block was free.
+    const uint32_t head_after = Load32(base, entry), count_after = Load32(base, entry + 8);
+    const bool bad = head_after && (count_after == 0 || count_after > 0x10000 ||
+                                    (head_after & 3) || head_after < 0x40000000u ||
+                                    head_after >= 0x80000000u);
+    if (bad && w.reports < 30) {
+      ++w.reports;
+      auto f = w.freed.find(p);
+      fprintf(stderr, "dai_host: poolwatch SMASHED LINK block %08X (pool %08X cache %08X list %08X): "
+              "link %08X, count now %u; block %s\n", p, pool, cache, entry, head_after, count_after,
+              f == w.freed.end() ? "not freed through the hooks" : "freed through the hooks");
+      if (f != w.freed.end()) {
+        fprintf(stderr, "dai_host:   freed with link %08X size %X\n", f->second.next, f->second.size);
+        PrintChain("freed by", f->second.by);
+      }
+      PrintChain("handed out by", Capture(ctx, base));
+      DumpBytes(base, p, 64);
+    }
+  }
+  if (entry && head_before && p != head_before && w.reports < 30) {
+    ++w.reports;
+    fprintf(stderr, "dai_host: poolwatch NOT THE HEAD: pool %08X cache %08X list %08X head was "
+            "%08X (count %u), handed out %08X\n", pool, cache, entry, head_before, count_before, p);
+  }
+  if (entry && head_before && ((head_before & 3) || head_before < 0x40000000u ||
+                               head_before >= 0x80000000u) && w.reports < 30) {
+    ++w.reports;
+    fprintf(stderr, "dai_host: poolwatch BAD HEAD %08X in cache %08X list %08X (count %u)\n",
+            head_before, cache, entry, count_before);
+    for (uint32_t i = 0; i < 280; i += 16) {
+      fprintf(stderr, "dai_host:   cache +%03X:", i);
+      for (uint32_t j = i; j < i + 16 && j < 280; j += 4) {
+        fprintf(stderr, " %02X%02X%02X%02X", cache_before[j], cache_before[j + 1],
+                cache_before[j + 2], cache_before[j + 3]);
+      }
+      fprintf(stderr, "\n");
+    }
+  }
+  const bool bad_address = (p & 3) || p < 0x40000000u || p >= 0x80000000u;
+  auto it = w.freed.find(p);
+  if (it == w.freed.end()) {
+    if (bad_address && w.reports < 30) {
+      ++w.reports;
+      fprintf(stderr, "dai_host: poolwatch BAD BLOCK %08X handed out by mode 2 pool %08X\n", p, pool);
+      PrintChain("by", Capture(ctx, base));
+    }
+    return;
+  }
+  const PoolWatch::Freed f = it->second;
+  w.freed.erase(it);
+  const uint32_t next = Load32(base, p);
+  uint32_t first_bad = 0, bad_count = 0;
+  for (uint32_t i = 4; i < f.size; ++i) {
+    if (base[p + i] != 0xFB) {
+      if (!bad_count) first_bad = i;
+      ++bad_count;
+    }
+  }
+  const bool link_bad = next != f.next && next != 0 &&
+                        ((next & 3) || PoolBlockSize(base, f.pool, next) != f.size);
+  if ((link_bad || bad_count) && w.reports < 30) {
+    ++w.reports;
+    fprintf(stderr, "dai_host: poolwatch WRITE AFTER FREE (mode 2) block %08X size %X: link %08X "
+            "(was %08X), %u fill bytes changed from +%X\n", p, f.size, next, f.next, bad_count,
+            first_bad);
+    PrintChain("freed by", f.by);
+    PrintChain("handed out again by", Capture(ctx, base));
+    DumpBytes(base, p, f.size < 64 ? 64 : (f.size + 15) & ~15u);
+  }
+}
+
+// With DAI_HOST_POOLWATCH=1 a memcpy/memmove whose destination lies in a pool block
+// that is on a free list (freed and not handed out again) is reported: "COPY INTO FREE".
+void CheckCopyIntoFreedPoolBlock(PPCContext& ctx, uint8_t* base, const char* what) {
+  PoolWatch& w = P();
+  if (!w.on) return;
+  const uint32_t dst = ctx.r3.u32, src = ctx.r4.u32, n = ctx.r5.u32;
+  if (!n || dst < 0x40000000u || dst >= 0x80000000u) return;
+  std::lock_guard<std::mutex> lock(w.mutex);
+  auto above = w.freed.upper_bound(dst + n - 1);
+  if (above == w.freed.begin()) return;
+  auto in = std::prev(above);
+  if (uint64_t(in->first) + in->second.size <= dst) return;
+  if (w.reports >= 30) return;
+  ++w.reports;
+  fprintf(stderr, "dai_host: poolwatch COPY INTO FREE %s %08X <- %08X, %X bytes: free block %08X "
+          "size %X pool %08X\n", what, dst, src, n, in->first, in->second.size, in->second.pool);
+  PrintChain("freed by", in->second.by);
+  PrintChain("copy by", Capture(ctx, base));
+  if (src >= 0x10000 && src < 0xF0000000u) DumpBytes(base, src, n < 48 ? ((n + 3) & ~3u) : 48);
+}
+
+// The pool's cache reclaim (83524A18(pool)): logs every cache it takes off the pool's
+// list (+1140, linked at cache+272), with the thread that used it.
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_83524A18);
+PPC_FUNC(DA3_Main_sub_83524A18) {
+  PoolWatch& w = P();
+  const uint32_t pool = ctx.r3.u32;
+  std::vector<std::pair<uint32_t, uint32_t>> before;  // cache, handle
+  if (w.on) {
+    for (uint32_t c = Load32(base, pool + 1140), n = 0; c && n < 4096; c = Load32(base, c + 272), ++n) {
+      before.push_back({c, Load32(base, c + 276)});
+    }
+  }
+  __imp__DA3_Main_sub_83524A18(ctx, base);
+  if (!w.on) return;
+  std::vector<uint32_t> after;
+  for (uint32_t c = Load32(base, pool + 1140), n = 0; c && n < 4096; c = Load32(base, c + 272), ++n) {
+    after.push_back(c);
+  }
+  std::lock_guard<std::mutex> lock(w.mutex);
+  for (const auto& [c, h] : before) {
+    if (std::find(after.begin(), after.end(), c) != after.end()) continue;
+    auto o = CacheOwners().find(c);
+    fprintf(stderr, "dai_host: poolwatch RECLAIM pool %08X cache %08X handle %08X, used by thread %ld "
+            "(%zu caches before, %zu after)\n", pool, c, h,
+            o == CacheOwners().end() ? -1L : o->second, before.size(), after.size());
+    if (o != CacheOwners().end()) CacheOwners().erase(o);
+  }
+}
+
+// ---------------------------------------------------------------- thread exit codes
+//
+// The small-block pool in mode 2 keeps a cache per thread (TLS) and reclaims the cache
+// of a thread that GetExitCodeThread (833BAB50: reads the thread body's signal state
+// at +4 low byte, exit status at +320, else 259) says has ended (83524A18). A live
+// thread reported as ended would lose its cache while still using it. With
+// DAI_HOST_POOLWATCH=1 every answer other than 259 is logged.
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_833BAB50);
+PPC_FUNC(DA3_Main_sub_833BAB50) {
+  const uint32_t handle = ctx.r3.u32, out = ctx.r4.u32;
+  __imp__DA3_Main_sub_833BAB50(ctx, base);
+  if (!P().on) return;
+  const uint32_t code = out ? Load32(base, out) : 0;
+  static std::atomic<int> told{0};
+  if ((ctx.r3.u32 == 0 || code != 259) && told.fetch_add(1) < 40) {
+    auto thread = warden::LookupObject<warden::GuestThread>(handle,
+                                                            warden::KernelObject::Type::kThread);
+    const uint32_t body = thread ? thread->guest_body : 0;
+    fprintf(stderr, "dai_host: poolwatch GetExitCodeThread(%08X) -> %u, code %u (thread %ld); "
+            "object %s finished %d exit %X block %08X body %08X [+4] %08X [+320] %08X\n",
+            handle, ctx.r3.u32, code, long(syscall(SYS_gettid)),
+            thread ? thread->name.c_str() : "-", thread ? int(thread->finished) : -1,
+            thread ? thread->exit_code : 0, thread ? thread->guest_block : 0, body,
+            body ? Load32(base, body + 4) : 0, body ? Load32(base, body + 320) : 0);
+    PrintChain("asked by", Capture(ctx, base));
+  }
 }

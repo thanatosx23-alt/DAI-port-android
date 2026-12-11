@@ -28,6 +28,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <vector>
+#include <mutex>
 
 #include "ppc_recomp_shared.h"
 #include "warden_game_library.h"
@@ -151,6 +153,11 @@ namespace {
 thread_local uint32_t t_kthread = 0;
 thread_local uint32_t t_tls = 0;
 
+// Every attached thread's TLS block. Thread blocks are never freed, so the list only
+// grows; KeTlsAlloc/KeTlsFree clear a slot in all of them (ForEachGuestTls).
+std::mutex g_tls_blocks_mutex;
+std::vector<uint32_t> g_tls_blocks;
+
 // The executable's thread-local storage parameters, from its XEX header.
 uint32_t g_tls_slot_count = 64;
 uint32_t g_tls_raw_data_address = 0;
@@ -229,6 +236,10 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   t_pcr = block;
   t_kthread = block + kThreadBlockKThread;
   t_tls = block + kThreadBlockTls;
+  {
+    std::lock_guard<std::mutex> lock(g_tls_blocks_mutex);
+    g_tls_blocks.push_back(t_tls);
+  }
   t_context = new PPCContext{};
   // The stack is guest memory, not a host allocation: the title stores guest
   // addresses into it and hands them to its own code.
@@ -318,6 +329,15 @@ uint32_t AllocateGuestThreadBlock() {
 uint32_t CurrentGuestPcr() { return t_pcr; }
 uint32_t CurrentGuestKThread() { return t_kthread; }
 uint32_t CurrentGuestTls() { return t_tls; }
+
+void ClearGuestTlsSlotOnAllThreads(uint32_t slot) {
+  uint8_t* base = GuestMemoryBase();
+  if (!base || slot >= g_tls_slot_count) return;
+  std::lock_guard<std::mutex> lock(g_tls_blocks_mutex);
+  for (const uint32_t tls : g_tls_blocks) {
+    std::memset(base + tls + g_tls_data_size + slot * 4, 0, 4);
+  }
+}
 
 uint32_t RunGuestThread(const char* name, uint32_t stack_size, uint32_t xapi_thread_startup,
                         uint32_t start_address, uint32_t start_context,

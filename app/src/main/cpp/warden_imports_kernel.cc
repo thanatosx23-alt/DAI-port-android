@@ -542,8 +542,18 @@ PPC_FUNC(__imp__KeTlsAlloc) {
   for (uint32_t slot = 0; slot < count; ++slot) {
     if (!slots.used[slot]) {
       slots.used[slot] = true;
+      // A slot freed and allocated again must read 0 on every thread, not only on
+      // this one: DA3.Main's small-block pools keep a per-thread cache in a slot, and
+      // a new pool that got a destroyed pool's slot back found the old pool's freed
+      // caches on the other threads, so two threads popped the same blocks (the
+      // Frostback Mountains level-load crash).
+      warden::ClearGuestTlsSlotOnAllThreads(slot);
       if (const uint32_t address = TlsSlotAddress(slot)) {
         PPC_STORE_U32(address, 0);
+      }
+      if (getenv("WARDEN_TLS_LOG")) {
+        XELOGI("[{}] KeTlsAlloc -> slot {} lr {:08X}", warden::CurrentGuestThreadName(), slot,
+               uint32_t(ctx.lr));
       }
       ctx.r3.u64 = slot;
       return;
@@ -592,9 +602,12 @@ PPC_FUNC(__imp__KeTlsFree) {
   TlsSlots& slots = Tls();
   std::lock_guard<std::mutex> lock(slots.mutex);
   slots.used[slot] = false;
-  // The values are left in each thread's block. A freed slot's value is not readable
-  // without allocating the slot again, which zeroes it on the allocating thread; the
-  // console leaves the other threads' values too.
+  if (getenv("WARDEN_TLS_LOG")) {
+    XELOGI("[{}] KeTlsFree(slot {}) lr {:08X}", warden::CurrentGuestThreadName(), slot,
+           uint32_t(ctx.lr));
+  }
+  // Cleared on every thread, as Windows' TlsFree does (and KeTlsAlloc again).
+  warden::ClearGuestTlsSlotOnAllThreads(slot);
   ctx.r3.u64 = 1;
 }
 
