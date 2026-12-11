@@ -57,6 +57,7 @@ struct Watch {
   std::map<uint32_t, Chain> freed;   // pointer -> who freed it last
   struct Live {
     uint32_t size = 0;
+    uint32_t heap = 0;
     Chain by;
   };
   std::map<uint32_t, Live> live;     // pointer -> chunk size, who allocated it
@@ -201,6 +202,38 @@ void OnFree(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, const cha
     PrintChain("by", c);
   }
   if (!w.check) return;
+  if ((p & 3) || p < 0x40000000u || p >= 0x80000000u) {
+    static int bad = 0;
+    if (bad++ < 10) {
+      fprintf(stderr, "dai_host: heapwatch BAD POINTER free heap %08X ptr %08X (%s)\n", heap, p,
+              how);
+      PrintChain("by", c);
+      const uint32_t regs[] = {ctx.r24.u32, ctx.r25.u32, ctx.r26.u32, ctx.r27.u32,
+                               ctx.r28.u32, ctx.r29.u32, ctx.r30.u32, ctx.r31.u32};
+      for (int i = 0; i < 8; ++i) {
+        const uint32_t r = regs[i];
+        if (r < 0x40000000u || r >= 0x80000000u) continue;
+        fprintf(stderr, "dai_host: heapwatch   r%d = %08X", 24 + i, r);
+        auto lv = w.live.upper_bound(r);
+        if (lv != w.live.begin()) {
+          --lv;
+          fprintf(stderr, " %s live chunk %08X size %X", r < lv->first + lv->second.size ? "in" : "past",
+                  lv->first, lv->second.size);
+        }
+        fprintf(stderr, "\n");
+        if (lv != w.live.end() && r < lv->first + lv->second.size) PrintChain("  allocated by", lv->second.by);
+        auto fr = w.freed.upper_bound(r);
+        if (fr != w.freed.begin()) {
+          --fr;
+          if (r - fr->first < 0x400) {
+            fprintf(stderr, "dai_host: heapwatch     freed pointer %08X below it\n", fr->first);
+            PrintChain("  freed by", fr->second);
+          }
+        }
+        DumpBytes(base, r & ~15u, 48);
+      }
+    }
+  }
   auto it = w.freed.find(p);
   if (it != w.freed.end() && w.reports < w.max_reports) {
     ++w.reports;
@@ -252,7 +285,25 @@ void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t
             "twice without a free seen\n", heap, p, size, how);
     PrintChain("now", c);
   }
-  // Live records inside the new block were freed by a path not wrapped here.
+  // Live records inside the new block were freed by a path not wrapped here - unless
+  // another heap owns them: then two heaps hand out the same memory.
+  {
+    static int overlaps = 0;
+    auto first = w.live.upper_bound(p);
+    if (first != w.live.begin()) {
+      auto below = std::prev(first);
+      if (below->first != p && below->first + below->second.size > p) first = below;
+    }
+    for (auto o = first; o != w.live.end() && o->first < end; ++o) {
+      if (o->first == p || o->second.heap == heap || overlaps >= 20) continue;
+      ++overlaps;
+      fprintf(stderr, "dai_host: heapwatch OVERLAP %s heap %08X -> %08X size %X overlaps live "
+              "chunk %08X size %X of heap %08X\n", how, heap, p, size, o->first, o->second.size,
+              o->second.heap);
+      PrintChain("now", Capture(ctx, base));
+      PrintChain("other allocated by", o->second.by);
+    }
+  }
   w.live.erase(w.live.upper_bound(p), w.live.lower_bound(end));
   {
     auto above = w.live.upper_bound(p);
@@ -260,6 +311,7 @@ void OnAlloc(PPCContext& ctx, uint8_t* base, uint32_t heap, uint32_t p, uint32_t
   }
   Watch::Live rec;
   rec.size = size;
+  rec.heap = heap;
   rec.by = Capture(ctx, base);
   w.live[p] = rec;
 }
@@ -388,8 +440,61 @@ int QueueHolding(uint8_t* base, uint32_t loader, uint32_t op) {
 }  // namespace
 
 // int loader_stage(loader, prio, flags)
+thread_local uint32_t t_stage_reader = 0;  // reader being traced by this thread
+
 PPC_FUNC(DA3_Main_sub_83572130) {
   OpWatch& o = O();
+  t_stage_reader = 0;
+  {
+    // The stage copies reader+196..+244 (size, buffer, parsed header H, ...) into
+    // the queue when queue+1156 is 0, then clears reader+196/+200. Entered again
+    // before the reader has a new bundle, it copies size 0, buffer 0 and the old
+    // H, whose buffer is already freed (runs 5, 11, 29).
+    static const bool retry = [] {
+      const char* s = getenv("DAI_HOST_STALE_BUNDLE_RETRY");
+      return s && *s && strcmp(s, "0") != 0;
+    }();
+    const uint32_t loader = ctx.r3.u32, prio = ctx.r4.u32;
+    if (prio < kLoaderQueues) {
+      const uint32_t queue = loader + prio * kQueueStride + 4736;
+      const uint32_t q = queue + 1136, reader = queue + 304;
+      const uint32_t state = Load32(base, reader + 188);
+      const bool stale = Load32(base, q + 20) == 0 && Load32(base, reader + 196) == 0 &&
+                         Load32(base, reader + 204) != 0;
+      if (stale && o.on) t_stage_reader = reader;
+      if (stale && state != 1) {
+        const uint32_t h = Load32(base, reader + 204);
+        static std::atomic<int> seen{0};
+        if (seen.fetch_add(1) < 40) {
+          fprintf(stderr, "dai_host: stage sees old header %08X ([+16] %08X) loader %08X queue %u: "
+                  "reader state %d flags %08X pos %08X%08X done %d (thread %ld)\n", h,
+                  Load32(base, h + 16), loader, prio, int32_t(state), Load32(base, reader + 192),
+                  Load32(base, reader + 304), Load32(base, reader + 308),
+                  int(base[Load32(base, queue + 1144) + 3] & 8), long(syscall(SYS_gettid)));
+        }
+      }
+      if (stale && state != 1 && int32_t(state) >= 0 &&
+          // not finished (83565D78), not the other reader mode, and past the
+          // start of a bundle (8353B4B0 reads a new size when the position is 0)
+          !(base[Load32(base, queue + 1144) + 3] & 8) &&
+          !(Load32(base, reader + 192) & 0x20000000u) &&
+          (state == 0 || (Load32(base, reader + 304) | Load32(base, reader + 308)) != 0)) {
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 20) {
+          const uint32_t pos_hi = Load32(base, reader + 304), pos_lo = Load32(base, reader + 308);
+          fprintf(stderr, "dai_host: STALE BUNDLE loader %08X queue %u: reader state %d flags %08X "
+                  "pos %08X%08X old header %08X (thread %ld)%s\n", loader, prio, int32_t(state),
+                  Load32(base, reader + 192), pos_hi, pos_lo, Load32(base, reader + 204),
+                  long(syscall(SYS_gettid)), retry ? " - retrying later" : "");
+          PrintChain("stage called by", Capture(ctx, base));
+        }
+        if (retry) {
+          ctx.r3.u64 = uint64_t(-1);
+          return;
+        }
+      }
+    }
+  }
   if (o.on) {
     const uint32_t loader = ctx.r3.u32, prio = ctx.r4.u32;
     o.loader.store(loader, std::memory_order_relaxed);
@@ -705,3 +810,239 @@ DAI_RACE_FN(8356B980)
 DAI_RACE_FN(83574D40)
 DAI_RACE_FN(835773A8)
 DAI_RACE_FN(83576588)
+
+// ---------------------------------------------------------------- blob parse
+//
+// Runs 5 (cloud) and 29 (PC): the loader stage 83572130 hashes a bundle whose
+// header H = [queue+1164] has 0x01000000 at +16 and no blob magic, and spins.
+// H comes from 8353D908(out = reader+204, buffer, size, key 'pecm'), which checks
+// the magic and fills out[0..36]. With DAI_HOST_OPWATCH=1 every parse is logged.
+
+DAI_HEAP_FN(8353D908) {
+  if (!O().on) {
+    __imp__DA3_Main_sub_8353D908(ctx, base);
+    return;
+  }
+  const uint32_t out = ctx.r3.u32, buffer = ctx.r4.u32, size = ctx.r5.u32;
+  const uint32_t first = Load32(base, buffer);
+  __imp__DA3_Main_sub_8353D908(ctx, base);
+  const uint32_t h = Load32(base, out);
+  fprintf(stderr, "dai_host: opwatch parse blob out %08X buffer %08X size %X first %08X -> %u, "
+          "header %08X [+16] %08X (thread %ld)\n", out, buffer, size, first, ctx.r3.u32, h,
+          h ? Load32(base, h + 16) : 0, long(syscall(SYS_gettid)));
+}
+
+// Trace the stage's reader steps while it runs with an old header (see 83572130).
+namespace {
+void ReaderLine(uint8_t* base, const char* what, uint32_t reader, int64_t result) {
+  fprintf(stderr, "dai_host: stage-trace %s -> %lld: reader state %d flags %08X pos %08X%08X "
+          "size %X buffer %08X header %08X sub %d/%d (thread %ld)\n", what, (long long)result,
+          int32_t(Load32(base, reader + 188)), Load32(base, reader + 192),
+          Load32(base, reader + 304), Load32(base, reader + 308), Load32(base, reader + 196),
+          Load32(base, reader + 200), Load32(base, reader + 204),
+          int32_t(Load32(base, reader + 264)), int32_t(Load32(base, reader + 456)),
+          long(syscall(SYS_gettid)));
+}
+}  // namespace
+
+#define DAI_TRACE_FN(addr, reg)                                            \
+  extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_##addr);   \
+  PPC_FUNC(DA3_Main_sub_##addr) {                                          \
+    const uint32_t reader = ctx.reg.u32;                                   \
+    const bool trace = t_stage_reader && reader == t_stage_reader;         \
+    if (trace) ReaderLine(base, "before " #addr, reader, 0);               \
+    __imp__DA3_Main_sub_##addr(ctx, base);                                 \
+    if (trace) ReaderLine(base, "after " #addr, reader, int32_t(ctx.r3.u32)); \
+  }
+
+DAI_TRACE_FN(83568A38, r4)
+DAI_TRACE_FN(8353E9A0, r3)
+DAI_TRACE_FN(8353B4B0, r3)
+DAI_TRACE_FN(8353B538, r3)
+DAI_TRACE_FN(83568FF8, r3)
+DAI_TRACE_FN(83566088, r3)
+
+// The ring read behind 83568FF8's size read: out = {p1, p2, ?, ?, len1, len2}.
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_8353EAE8);
+PPC_FUNC(DA3_Main_sub_8353EAE8) {
+  const uint32_t reader = ctx.r3.u32, out = ctx.r4.u32, want = ctx.r5.u32;
+  const bool trace = t_stage_reader && reader == t_stage_reader;
+  uint32_t sub[20] = {};
+  if (trace) {
+    for (int i = 0; i < 20; ++i) sub[i] = Load32(base, reader + 264 + 4 * i);
+  }
+  __imp__DA3_Main_sub_8353EAE8(ctx, base);
+  if (trace) {
+    const uint32_t p1 = Load32(base, out), p2 = Load32(base, out + 4);
+    const uint32_t l1 = Load32(base, out + 16), l2 = Load32(base, out + 20);
+    fprintf(stderr, "dai_host: stage-trace ring read %u -> %d: p1 %08X len %u, p2 %08X len %u; "
+            "data %08X\n", want, int32_t(ctx.r3.u32), p1, l1, p2, l2,
+            p1 && l1 >= 4 ? Load32(base, p1) : 0);
+    fprintf(stderr, "dai_host: stage-trace   substream before:");
+    for (int i = 0; i < 20; ++i) fprintf(stderr, " %08X", sub[i]);
+    fprintf(stderr, "\n");
+    if (p1) DumpBytes(base, p1 & ~15u, 32);
+  }
+}
+
+// Run 26/27 (cloud): the sorted vector<u32> insert 83570D50(vec, where, value) grows a
+// vector whose begin is the text "Xeno". Describe the vector when its fields are bad.
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_83570D50);
+PPC_FUNC(DA3_Main_sub_83570D50) {
+  Watch& w = W();
+  if (w.check) {
+    const uint32_t vec = ctx.r3.u32;
+    const uint32_t b = Load32(base, vec), e = Load32(base, vec + 4), cap = Load32(base, vec + 8);
+    const bool bad = (b & 3) || (e & 3) || (cap & 3) || e < b || cap < e ||
+                     (b && (b < 0x40000000u || b >= 0x80000000u));
+    static int told = 0;
+    if (bad && told++ < 5) {
+      fprintf(stderr, "dai_host: heapwatch BAD VECTOR %08X: begin %08X end %08X cap %08X "
+              "alloc %08X (thread %ld)\n", vec, b, e, cap, Load32(base, vec + 12),
+              long(syscall(SYS_gettid)));
+      PrintChain("insert by", Capture(ctx, base));
+      DumpBytes(base, (vec & ~15u) - 64, 160);
+      std::lock_guard<std::mutex> lock(w.mutex);
+      auto lv = w.live.upper_bound(vec);
+      if (lv != w.live.begin()) {
+        --lv;
+        fprintf(stderr, "dai_host: heapwatch   vector %s live chunk %08X size %X\n",
+                vec < lv->first + lv->second.size ? "in" : "past", lv->first, lv->second.size);
+        PrintChain("  allocated by", lv->second.by);
+        if (vec >= lv->first + lv->second.size) {
+          auto nx = std::next(lv);
+          if (nx != w.live.end()) {
+            fprintf(stderr, "dai_host: heapwatch   next live chunk %08X size %X\n", nx->first,
+                    nx->second.size);
+          }
+        }
+      }
+      auto fr = w.freed.upper_bound(vec);
+      if (fr != w.freed.begin()) {
+        --fr;
+        fprintf(stderr, "dai_host: heapwatch   freed pointer %08X below it (%X below)\n",
+                fr->first, vec - fr->first);
+        PrintChain("  freed by", fr->second);
+      }
+    }
+  }
+  __imp__DA3_Main_sub_83570D50(ctx, base);
+}
+
+// ---------------------------------------------------------------- allocator dispatch
+//
+// Cloud runs 29-32: bad frees of pointers into a second region (4CA50000+48 MB) that
+// the mspace wrappers never see. With DAI_HOST_ALLOCWATCH=1 every allocation and free
+// through the allocator dispatch (alloc 8354B4A0, free 8354B550: allocator object
+// +4 type 1..11, +8 bit 0 = frees ignored) is tracked by allocator object, and these
+// are reported: a block handed out while it overlaps a live block of ANOTHER allocator,
+// a free of a pointer no allocator handed out, and a free through the wrong allocator.
+
+namespace {
+
+struct DispatchWatch {
+  bool on = false;
+  std::mutex mutex;
+  struct Block {
+    uint32_t size = 0;
+    uint32_t allocator = 0;
+    Chain by;
+  };
+  std::map<uint32_t, Block> live;
+  std::map<uint32_t, Chain> freed;
+  int reports = 0;
+};
+
+DispatchWatch& D() {
+  static DispatchWatch* d = [] {
+    auto* d = new DispatchWatch;
+    const char* s = getenv("DAI_HOST_ALLOCWATCH");
+    d->on = s && *s && strcmp(s, "0") != 0;
+    if (d->on) fprintf(stderr, "dai_host: allocwatch on\n");
+    return d;
+  }();
+  return *d;
+}
+
+}  // namespace
+
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_8354B4A0);
+PPC_FUNC(DA3_Main_sub_8354B4A0) {
+  DispatchWatch& d = D();
+  const uint32_t allocator = ctx.r3.u32, size = ctx.r4.u32;
+  Chain c;
+  if (d.on) c = Capture(ctx, base);
+  __imp__DA3_Main_sub_8354B4A0(ctx, base);
+  if (!d.on) return;
+  const uint32_t p = ctx.r3.u32;
+  if (!p || !size) return;
+  const uint32_t type = Load32(base, allocator + 4);
+  std::lock_guard<std::mutex> lock(d.mutex);
+  d.freed.erase(d.freed.lower_bound(p), d.freed.lower_bound(p + size));
+  auto first = d.live.lower_bound(p);
+  if (first != d.live.begin()) {
+    auto below = std::prev(first);
+    if (below->first + below->second.size > p) first = below;
+  }
+  for (auto o = first; o != d.live.end() && o->first < p + size;) {
+    if (o->second.allocator != allocator && d.reports < 30) {
+      ++d.reports;
+      fprintf(stderr, "dai_host: allocwatch OVERLAP allocator %08X (type %u) -> %08X size %X "
+              "overlaps live %08X size %X of allocator %08X (type %u)\n", allocator, type, p, size,
+              o->first, o->second.size, o->second.allocator,
+              Load32(base, o->second.allocator + 4));
+      PrintChain("now", c);
+      PrintChain("other allocated by", o->second.by);
+    }
+    o = d.live.erase(o);
+  }
+  DispatchWatch::Block b;
+  b.size = size;
+  b.allocator = allocator;
+  b.by = c;
+  d.live[p] = b;
+}
+
+extern "C" __attribute__((weak)) PPC_FUNC(__imp__DA3_Main_sub_8354B550);
+PPC_FUNC(DA3_Main_sub_8354B550) {
+  DispatchWatch& d = D();
+  if (d.on && ctx.r4.u32 && !(Load32(base, ctx.r3.u32 + 8) & 1)) {
+    const uint32_t allocator = ctx.r3.u32, p = ctx.r4.u32;
+    Chain c = Capture(ctx, base);
+    std::lock_guard<std::mutex> lock(d.mutex);
+    auto it = d.live.find(p);
+    if (it == d.live.end()) {
+      if (d.reports < 30) {
+        ++d.reports;
+        auto fr = d.freed.find(p);
+        auto lv = d.live.upper_bound(p);
+        fprintf(stderr, "dai_host: allocwatch FREE %s %08X through allocator %08X (type %u)\n",
+                fr != d.freed.end() ? "AGAIN of" : "of UNKNOWN", p, allocator,
+                Load32(base, allocator + 4));
+        PrintChain("now", c);
+        if (fr != d.freed.end()) PrintChain("first freed by", fr->second);
+        if (lv != d.live.begin()) {
+          --lv;
+          if (p < lv->first + lv->second.size) {
+            fprintf(stderr, "dai_host: allocwatch   inside live %08X size %X of allocator %08X\n",
+                    lv->first, lv->second.size, lv->second.allocator);
+            PrintChain("  allocated by", lv->second.by);
+          }
+        }
+      }
+    } else {
+      if (it->second.allocator != allocator && d.reports < 30) {
+        ++d.reports;
+        fprintf(stderr, "dai_host: allocwatch FREE %08X through allocator %08X (type %u) but "
+                "allocated by allocator %08X (type %u)\n", p, allocator,
+                Load32(base, allocator + 4), it->second.allocator,
+                Load32(base, it->second.allocator + 4));
+        PrintChain("now", c);
+        PrintChain("allocated by", it->second.by);
+      }
+      d.live.erase(it);
+      d.freed[p] = c;
+    }
+  }
+  __imp__DA3_Main_sub_8354B550(ctx, base);
+}
