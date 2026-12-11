@@ -13,6 +13,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +22,7 @@
 #include "warden_gpu.h"
 #include "warden_guest.h"
 #include "xenia/base/byte_order.h"
+#include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/graphics_system.h"
@@ -146,8 +149,78 @@ xe::Memory* g_memory = nullptr;
 
 }  // namespace
 
+namespace {
+
+// DAI_HOST_CVARS="name=value,name=value": sets Xenia's GPU options (the ones a config
+// file would) for experiments, e.g. readback_resolve=fast or
+// gamma_render_target_as_unorm16=false. Values: true/false, integers, else strings.
+void ApplyCvarList(const std::string& all) {
+  if (!cvar::ConfigVars) return;
+  size_t start = 0;
+  while (start <= all.size()) {
+    size_t end = all.find(',', start);
+    if (end == std::string::npos) end = all.size();
+    const std::string item = all.substr(start, end - start);
+    start = end + 1;
+    const size_t eq = item.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string name = item.substr(0, eq), value = item.substr(eq + 1);
+    auto it = cvar::ConfigVars->find(name);
+    if (it == cvar::ConfigVars->end()) {
+      XELOGE("DAI_HOST_CVARS: no option {}", name);
+      continue;
+    }
+    char* number_end = nullptr;
+    const long long number = strtoll(value.c_str(), &number_end, 0);
+    if (value == "true" || value == "false") {
+      toml::value<bool> node(value == "true");
+      it->second->LoadConfigValue(&node);
+    } else if (!value.empty() && number_end && *number_end == 0) {
+      toml::value<int64_t> node(number);
+      it->second->LoadConfigValue(&node);
+    } else {
+      toml::value<std::string> node(value);
+      it->second->LoadConfigValue(&node);
+    }
+    XELOGI("DAI_HOST_CVARS: {} = {}", name, value);
+    fprintf(stderr, "dai_host: option %s = %s\n", name.c_str(), value.c_str());
+  }
+}
+
+// DAI_HOST_CVAR_SCHEDULE="seconds:name=value,...;seconds:..." changes options during a
+// run (those Xenia reads each time, such as readback_resolve), so one run's
+// screenshots can compare settings on the same scene.
+void ApplyCvarsFromEnvironment() {
+  if (const char* list = getenv("DAI_HOST_CVARS")) ApplyCvarList(list);
+  const char* schedule = getenv("DAI_HOST_CVAR_SCHEDULE");
+  if (!schedule || !*schedule) return;
+  std::vector<std::pair<double, std::string>> steps;
+  std::string all(schedule);
+  size_t start = 0;
+  while (start < all.size()) {
+    size_t end = all.find(';', start);
+    if (end == std::string::npos) end = all.size();
+    const std::string item = all.substr(start, end - start);
+    start = end + 1;
+    const size_t colon = item.find(':');
+    if (colon == std::string::npos) continue;
+    steps.push_back({atof(item.substr(0, colon).c_str()), item.substr(colon + 1)});
+  }
+  std::thread([steps] {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (const auto& [at, list] : steps) {
+      std::this_thread::sleep_until(t0 + std::chrono::milliseconds(int64_t(at * 1000)));
+      fprintf(stderr, "dai_host: at %.0f s:\n", at);
+      ApplyCvarList(list);
+    }
+  }).detach();
+}
+
+}  // namespace
+
 // Started by dai_host_main.cc before the title's entry point.
 bool DaiHostGpuStart(xe::Memory& memory) {
+  ApplyCvarsFromEnvironment();
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_graphics) {
     return true;
