@@ -343,7 +343,39 @@ manages its own heaps and is likely to use physical-memory APIs harder than Orig
 
 Done when: the title screen draws on the host.
 
-**Where it stands (2026-12-06).** The host is Linux x86-64 (`tools/dai/host/`,
+**Where it stands (2026-12-11).** On the Linux host, with Xenia's Vulkan backend
+running headless (`DAI_HOST_GPU=vulkan`, Mesa's software rasteriser), the game boots
+from the launcher to the main menu, through character creation and the world state
+screen, loads Frostback Mountains, plays the whole opening cinematic and reaches the
+first in-game area. 25-minute runs finish with no crash, peak memory 3.3 GB. Phase 2's
+"title screen draws" goal is passed. It is not on Android yet, and the picture is
+wrong: lighting is far too dark and skin comes out blue (Phase 3).
+
+How it got there, in order, with the bug each step fixed:
+
+| Reached | Fix (shared runtime unless noted) |
+|---|---|
+| Frostbite's file system and settings | game data reads through the host's file layer; stand-in content packages |
+| Main menu without random crashes | `NtDuplicateObject` now accepts the current-thread pseudo-handle: DA3.Main's 32 per-thread scratch arenas all fell to arena 0, so threads shared zlib and job memory (bcf3c4e) |
+| Steady loading | PCRs below bit 15 so `mtmsrd r13,1` masks interrupts; interrupts respect masked sections (569b32a); real memory barriers and reservations (b777fe3, dd8911a) |
+| Past the 135 s GPU stall | Vulkan mode with memexport readback that writes back only the dwords a draw changed (35063f8, 74235f7); the GPU write watch survives `vm.max_map_count` (4b6d804) |
+| Flat memory, no stalls | the headless swap still closes each frame (12c2db8) |
+| Video, sound calls | jump tables with a copied index (e70cc69); XMA input buffers, silent XMA (7e30b6e) |
+| Character creation | decommitted guest pages come back zero-filled (c50a4cd) |
+| **Frostback Mountains loads** | `KeTlsAlloc`/`KeTlsFree` clear the slot on every thread, not only the caller's: DA3.Main's small-block pools keep a per-thread cache in a TLS slot, and a new pool that got a dead pool's slot back found the dead pool's freed caches on the other threads, so two threads handed out the same blocks (069583f) |
+
+Tools that found these, all in `tools/dai/host/` and off unless asked for:
+`WARDEN_READ_LOG` + `pack_reads.py` (replay a run's file reads on another machine,
+game data never leaves the player's machines except as that private pack),
+`DAI_HOST_SHOT_EVERY` (headless screenshots), the DA3.Main heap checker
+(`DAI_HOST_HEAPCHECK`), pool and allocator watches (`DAI_HOST_POOLWATCH`,
+`DAI_HOST_ALLOCWATCH`), loader and race watches (`DAI_HOST_OPWATCH`,
+`DAI_HOST_RACEWATCH`), `DAI_HOST_SNAPSHOT` (every guest thread's state at exit).
+
+**Next:** the dark/blue lighting, from a replay of the opening cinematic, then playing
+on into the level.
+
+**Where it stood (2026-12-06).** The host is Linux x86-64 (`tools/dai/host/`,
 `build_host.py`): the runtime tree, the console layer less its Android-only files, and
 the four modules' code linked into one program, `dai_host <game folder>`, with no
 window, GPU or sound yet. Imports nobody wrote are weak stubs that log their first call;
@@ -371,6 +403,12 @@ symbols of the parts left out are traps that name themselves if called.
   not know, and calls its error handler through a null pointer. Then DA3.Main.
 
 ## Phase 3 - GPU
+
+**Started on the host (2026-12-11).** Xenia's Vulkan backend draws the menus, the
+loading screens and the cinematic correctly in shape, but in 3D scenes lighting is far
+too dark and skin is blue. Not yet known whether it is a format, a resolve or a
+software-rasteriser difference; a replay of the opening cinematic is being made so it
+can be tested off the player's machine.
 
 Xenia's Vulkan backend, as grafted by upstream (docs/GRAFT.md, EDRAM.md), with
 Inquisition's render targets, formats and shaders. Upstream's per-area fixes do not

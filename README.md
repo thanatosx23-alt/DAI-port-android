@@ -1,6 +1,9 @@
 # Dragon Age: Inquisition Recomp Android (assessment fork)
 
-**Status: step 0, assessment. This does not run Dragon Age: Inquisition, or any game.**
+**Status: Phase 2 (desktop host).** On a Linux PC the translated game boots to the main
+menu, gets through character creation, loads Frostback Mountains and plays the opening
+cinematic into the first area (lighting still wrong). **Nothing runs on Android yet.**
+See [`docs/DAI-PLAN.md`](docs/DAI-PLAN.md) for where each phase stands.
 
 A fork of [Dragon Age Origins Recomp Android Duo](https://github.com/mabencs/Dragon-Age-Origins-Recomp-Android-Duo),
 a static-recompilation port of the Xbox 360 *Dragon Age: Origins* to Android. This fork
@@ -33,7 +36,7 @@ the phases; [`docs/DAI-INVENTORY.md`](docs/DAI-INVENTORY.md) sorts the inherited
 | `tools/dai/import_gap.py` | Which of the executable's imports the inherited runtime implements, which are missing, by subsystem; `--compare` marks those new relative to another executable (e.g. Origins'). |
 | `tools/dai/functions.py` | How many functions an executable holds, as XenonRecomp first finds them: its `.pdata` table, and the `bl` targets outside it. |
 | `tools/dai/recomp_setup.py` | Phase 1's start: copies the game's executables off your disc into `work/dai/` (never committed), writes a XenonRecomp configuration for each with the register helpers found, runs XenonAnalyse and XenonRecomp on them, and compiles the output for arm64 (`compile`). |
-| `tools/dai/host/build_host.py` | Phase 2: builds `dai_host`, the title's translated code with the runtime's console layer on a Linux x86-64 host, from the player's own recompile in `work/` (no window or GPU yet). |
+| `tools/dai/host/build_host.py` | Phase 2: builds `dai_host`, the title's translated code with the runtime's console layer on a Linux x86-64 host, from the player's own recompile in `work/`; headless, with Xenia's Vulkan backend when `DAI_HOST_GPU=vulkan`. |
 | `tools/dai/test_vmx_ops.py` | Checks the instructions `tools/patch_xenonrecomp.py` adds for this title against a big-endian PowerPC model, through a built XenonRecomp (no game code). |
 | `tools/dai/inventory.py` | Regenerates `docs/DAI-INVENTORY.md`. |
 | `tools/dai/test_dai_tools.py` | Self-test on synthetic executables and a synthetic disc, no game needed. |
