@@ -23,6 +23,7 @@
 #include "warden_guest.h"
 #include "xenia/base/byte_order.h"
 #include "xenia/base/cvar.h"
+#include "xenia/gpu/d3d12/dao_frame_trace.h"
 #include "xenia/base/logging.h"
 #include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/graphics_system.h"
@@ -188,7 +189,7 @@ void ApplyCvarList(const std::string& all) {
 }
 
 // DAI_HOST_CVAR_SCHEDULE="seconds:name=value,...;seconds:..." changes options during a
-// run (those Xenia reads each time, such as readback_resolve), so one run's
+// run ("seconds:trace" traces the next frame instead) (those Xenia reads each time, such as readback_resolve), so one run's
 // screenshots can compare settings on the same scene.
 void ApplyCvarsFromEnvironment() {
   if (const char* list = getenv("DAI_HOST_CVARS")) ApplyCvarList(list);
@@ -211,6 +212,13 @@ void ApplyCvarsFromEnvironment() {
     for (const auto& [at, list] : steps) {
       std::this_thread::sleep_until(t0 + std::chrono::milliseconds(int64_t(at * 1000)));
       fprintf(stderr, "dai_host: at %.0f s:\n", at);
+      // "trace": the next frame is traced (dao_frame_trace.h) - its draws logged, and
+      // with DAO_HACK_RESOLVE_DUMP=<dir> its resolves (up to 48 in a run) written out.
+      if (list == "trace") {
+        xe::gpu::dao_trace::RequestTrace(1);
+        fprintf(stderr, "dai_host: frame trace requested\n");
+        continue;
+      }
       ApplyCvarList(list);
     }
   }).detach();
