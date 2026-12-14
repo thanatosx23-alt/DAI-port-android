@@ -5,7 +5,14 @@ Each shot-NNN.raw is a 16-byte header - "DAIS", width, height, VkFormat, all
 little-endian 32-bit - then the front buffer's rows, tightly packed.
 
 usage: shot_to_png.py shot-000.raw [...]   (writes shot-000.png next to each)
+
+A shot is the front buffer as the title drew it, before the display gamma ramp that the
+console (and Xenia's presenter) applies on the way to the screen. When shot-NNN.ramp
+(the title's 256-entry ramp, 256 little-endian words of 10-bit blue, green, red) sits
+next to it, shot-NNN-ramp.png is written too: the picture as the screen shows it.
 """
+
+import os
 
 import struct
 import sys
@@ -74,8 +81,27 @@ def main():
         if magic != 0x53494144:
             raise SystemExit(f"{raw}: not a dai_host shot")
         png = raw[:-4] + ".png" if raw.endswith(".raw") else raw + ".png"
-        write_png(png, width, height, to_rgb(data[16:], width, height, vk_format))
+        rows = to_rgb(data[16:], width, height, vk_format)
+        write_png(png, width, height, rows)
         print(f"{png}: {width}x{height}, VkFormat {vk_format}")
+        ramp_path = raw[:-4] + ".ramp" if raw.endswith(".raw") else raw + ".ramp"
+        if os.path.exists(ramp_path):
+            with open(ramp_path, "rb") as f:
+                words = struct.unpack("<256I", f.read(1024))
+            # Per channel, index = the 8-bit value, entry = 10 bits (red +20, green +10,
+            # blue +0).
+            tables = [bytes(min(255, ((w >> shift) & 1023) >> 2) for w in words)
+                      for shift in (20, 10, 0)]
+            out = bytearray(rows)
+            stride = 1 + width * 3
+            for y in range(height):
+                for i in range(y * stride + 1, (y + 1) * stride, 3):
+                    out[i] = tables[0][out[i]]
+                    out[i + 1] = tables[1][out[i + 1]]
+                    out[i + 2] = tables[2][out[i + 2]]
+            ramp_png = png[:-4] + "-ramp.png"
+            write_png(ramp_png, width, height, bytes(out))
+            print(f"{ramp_png}: with the title's gamma ramp")
 
 
 if __name__ == "__main__":
