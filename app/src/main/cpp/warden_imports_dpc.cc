@@ -68,6 +68,13 @@ void DpcThread() {
              routine);
       continue;
     }
+    {
+      static uint32_t runs = 0;
+      ++runs;
+      if (runs <= 8 || (runs & (runs - 1)) == 0) {
+        XELOGI("dpc: run {}: {:08X} routine {:08X}", runs, dpc, routine);
+      }
+    }
     ctx->r3.u64 = dpc;
     ctx->r4.u64 = PPC_LOAD_U32(dpc + 0x10);
     ctx->r5.u64 = PPC_LOAD_U32(dpc + 0x14);

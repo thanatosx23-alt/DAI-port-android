@@ -898,6 +898,19 @@ uint32_t ReadInto(GuestFile& file, uint8_t* base, uint32_t buffer, uint32_t leng
     bytes_read += uint32_t(got);
   }
   file.position = position;
+  // WARDEN_READ_LOG=<file>: every read's host path, offset and length, one per line,
+  // so the exact bytes a run touched can be copied elsewhere to replay it.
+  static FILE* read_log = [] {
+    const char* path = getenv("WARDEN_READ_LOG");
+    return path ? fopen(path, "a") : static_cast<FILE*>(nullptr);
+  }();
+  if (read_log && bytes_read) {
+    static std::mutex read_log_mutex;
+    std::lock_guard<std::mutex> log_lock(read_log_mutex);
+    fprintf(read_log, "%s\t%llu\t%u\n", file.host.path.c_str(),
+            static_cast<unsigned long long>(at), bytes_read);
+    fflush(read_log);
+  }
   return kStatusSuccess;
 }
 
@@ -1010,7 +1023,14 @@ PPC_FUNC(__imp__NtOpenFile) {
 // Nine arguments: the ninth, the options, is on the stack at r1 + 0x54. The title's
 // CreateDirectory wrapper (sub_82AB4368) passes disposition 2 - FILE_CREATE - and
 // directory options; a disc refuses that, which the title tolerates.
+// A host build's hook, called on each NtCreateFile from a guest thread (weak: the app
+// has none). dai_host uses it to run self-tests once the title's modules are loaded.
+extern "C" __attribute__((weak)) void dai_host_on_create_file(PPCContext& ctx, uint8_t* base);
+
 PPC_FUNC(__imp__NtCreateFile) {
+  if (dai_host_on_create_file) {
+    dai_host_on_create_file(ctx, base);
+  }
   OpenFile(ctx, base, "NtCreateFile", ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32,
            ctx.r10.u32, PPC_LOAD_U32(ctx.r1.u32 + 0x54));
 }
@@ -1036,6 +1056,10 @@ PPC_FUNC(__imp__NtReadFile) {
   uint32_t bytes_read = 0;
   if (!file) {
     status = kStatusInvalidHandle;
+  } else if (!length) {
+    // Nothing asked for, nothing read: Frostbite reads the rest of a cas.cat after its
+    // 16-byte header with a null buffer, and a catalog with no entries has no rest.
+    status = kStatusSuccess;
   } else if (!buffer) {
     status = kStatusInvalidParameter;
   } else {

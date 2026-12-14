@@ -1,7 +1,7 @@
 # Dragon Age: Inquisition Recomp Android (assessment fork)
 
 A fork of the Origins Android recomp port, assessing whether the Xbox 360 *Dragon Age:
-Inquisition* can be ported the same way. **It is at step 0: it runs no game.** Start
+Inquisition* can be ported the same way. **It is in Phase 2: on a Linux desktop host the game reaches its first in-game area; nothing runs on Android yet.** Start
 with [`README.md`](README.md), then [`docs/DAI-PLAN.md`](docs/DAI-PLAN.md) (phases and
 the next step), then [`docs/DAI-INVENTORY.md`](docs/DAI-INVENTORY.md).
 

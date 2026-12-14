@@ -246,11 +246,44 @@ def export_tables():
 # ------------------------------------------------------------------ native host
 
 def _compiler():
+    """DAI_CXX if set (a name on PATH or a path), else clang++, else g++."""
+    chosen = os.environ.get("DAI_CXX")
+    if chosen:
+        return shutil.which(chosen) or (chosen if os.path.isfile(chosen) else None)
     for name in ("clang++", "g++"):
         found = shutil.which(name)
         if found:
             return found
     return None
+
+
+def _is_gcc(compiler):
+    r = subprocess.run([compiler, "--version"], capture_output=True, text=True)
+    return "clang" not in (r.stdout + r.stderr).lower()
+
+
+# XenonRecomp's xbox.h puts be<uint32_t> fields (a type with constructors) in an anonymous
+# struct inside a union (_XXOVERLAPPED). Clang accepts that as an extension; GCC refuses
+# it. The loader only needs lzxDecompress from xex_patcher.cpp, which never touches the
+# struct, so for GCC xex_patcher.cpp is built from a copy beside a copy of xbox.h (and of
+# xex.h, which includes it: quoted includes look in the including file's folder first)
+# with those two fields as plain uint32_t. Same size and layout; the checkout is untouched.
+GCC_XBOX_FIX = ("            be<uint32_t> Error;\n            be<uint32_t> Length;\n",
+                "            uint32_t Error;\n            uint32_t Length;\n")
+
+
+def _gcc_shim():
+    shim = BUILD / "gcc_shim"
+    shim.mkdir(parents=True, exist_ok=True)
+    text = (XENON_UTILS / "xbox.h").read_text(encoding="utf-8")
+    if GCC_XBOX_FIX[0] not in text:
+        raise SystemExit("error: XenonUtils/xbox.h changed: the g++ workaround no longer "
+                         "applies (use clang++, or update GCC_XBOX_FIX in xexlib.py)")
+    (shim / "xbox.h").write_text(text.replace(GCC_XBOX_FIX[0], GCC_XBOX_FIX[1]),
+                                 encoding="utf-8")
+    for name in ("xex.h", "xex_patcher.cpp"):
+        shutil.copyfile(XENON_UTILS / name, shim / name)
+    return shim / "xex_patcher.cpp"
 
 
 def _need(paths):
@@ -277,7 +310,9 @@ def build_native_host(quiet=False):
         return exe
     compiler = _compiler()
     if not compiler:
-        raise SystemExit("error: no clang++ or g++ on PATH")
+        raise SystemExit("error: no clang++ or g++ on PATH (or DAI_CXX)")
+    if _is_gcc(compiler):
+        sources = [_gcc_shim() if s.name == "xex_patcher.cpp" else s for s in sources]
     objects = []
     # C sources compile as C: tiny-AES-c and libmspack are C, and C++ rejects them.
     for src in sources:

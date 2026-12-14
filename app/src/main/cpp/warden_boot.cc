@@ -51,8 +51,11 @@ constexpr uint32_t kMflrR12 = 0x7D8802A6;
 
 // Below this share of entry points starting with `mflr r12`, the image does not belong
 // to the linked build. The measured figure for a correct pairing is about 0.71, and a
-// wrong image scores near zero - so the threshold is nowhere near either.
-constexpr double kMinimumMatchRatio = 0.5;
+// wrong image scores near zero - so the threshold is nowhere near either. Inquisition's
+// launcher (default.xex, 480 small functions) measures 0.44 against its own correct
+// translation (DAI Phase 2, Linux host), so the line sits at a quarter: still far above
+// a wrong image's near-zero.
+constexpr double kMinimumMatchRatio = 0.25;
 
 uint32_t ReadBe32(const uint8_t* p) {
   return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) |
@@ -82,6 +85,12 @@ int TitleUpdateOfGameCode() {
 }
 
 bool ReadWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+  // Regular files only: glibc opens a directory (the game folder's Data/) for reading,
+  // and its "size" is LONG_MAX, which the buffer below cannot hold.
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+    return false;
+  }
   std::FILE* file = std::fopen(path.c_str(), "rb");
   if (!file) {
     return false;

@@ -229,6 +229,24 @@ void RecentSyncReport(std::string& out) {
   }
 }
 
+// The object behind the current-thread pseudo-handle (-2), for NtDuplicateObject: the
+// thread ExCreateThread made, or for the boot thread and host-attached threads one
+// made on first request and kept for the thread's life. The C runtime duplicates it
+// to get a real handle and titles key per-thread state on that handle: DA3.Main's
+// scratch arenas are free while their handle word is zero, so with the duplicate
+// refused every thread took arena 0 and overwrote the others' work (DAI Phase 2).
+std::shared_ptr<KernelObject> CurrentThreadObject() {
+  if (t_thread) {
+    return t_thread;
+  }
+  static thread_local std::shared_ptr<GuestThread> own;
+  if (!own) {
+    own = std::make_shared<GuestThread>();
+    own->name = "boot";
+  }
+  return own;
+}
+
 }  // namespace warden
 
 using namespace warden;
@@ -1154,6 +1172,7 @@ PPC_FUNC(__imp__KeResetEvent) {
 // The console stores the previous affinity through the pointer and returns a status,
 // unlike Windows. Threads here are placed by cluster (warden_affinity.cc), not by the
 // console's six hardware threads, so the mask is accepted and recorded only.
+namespace warden { void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread); }
 PPC_FUNC(__imp__KeSetAffinityThread) {
   const uint32_t affinity = ctx.r4.u32;
   if (!affinity) {
@@ -1166,8 +1185,23 @@ PPC_FUNC(__imp__KeSetAffinityThread) {
     ctx.r3.u64 = kStatusInvalidHandle;
     return;
   }
+  // The thread's PCR says which hardware thread it runs on (current_cpu, +0x10C), and
+  // titles index per-processor data with it: Frostbite's job system keeps per-core
+  // queues and allocators that it touches without locks, trusting that only the
+  // thread pinned to that core does. With every thread claiming core 0 they collide
+  // (heap corruption a few seconds into DA3.Main). The KTHREAD is the second part of
+  // the thread's block, after the PCR (warden_guest.cc), so the PCR is found from it.
+  const uint32_t kthread = ctx.r3.u32;
+  const uint32_t previous_cpu =
+      kthread >= warden::kThreadBlockKThread ? base[kthread - warden::kThreadBlockKThread + 0x10C] : 0;
+  if (kthread >= warden::kThreadBlockKThread) {
+    base[kthread - warden::kThreadBlockKThread + 0x10C] = uint8_t(__builtin_ctz(affinity) % 6);
+  }
+  warden::ApplyHostAffinity(kthread, __builtin_ctz(affinity) % 6);
+  XELOGI("KeSetAffinityThread({:08X}, {:X}): hardware thread {}", kthread, affinity,
+         __builtin_ctz(affinity) % 6);
   if (ctx.r5.u32) {
-    PPC_STORE_U32(ctx.r5.u32, 1);  // "was on hardware thread 0"
+    PPC_STORE_U32(ctx.r5.u32, 1u << previous_cpu);
   }
   ctx.r3.u64 = kStatusSuccess;
 }

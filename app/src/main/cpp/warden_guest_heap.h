@@ -18,6 +18,10 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
                              uint32_t granularity, uint32_t& out_base,
                              uint32_t& out_size, uint32_t protect = 0x04);
 
+// NtFreeVirtualMemory's pages (MEM_DECOMMIT 0x4000 / MEM_RELEASE 0x8000; size 0 with
+// release = the whole allocation): zero-filled when committed again, as on the console.
+void MarkGuestMemoryDecommitted(uint32_t address, uint32_t size, uint32_t free_type);
+
 // Physical memory, which the GPU reads through the aliased views. Returns a
 // *physical* address (0 .. 0x1FFFFFFF); the caller adds the view base it wants.
 uint32_t AllocatePhysicalMemory(uint32_t size, uint32_t granularity,

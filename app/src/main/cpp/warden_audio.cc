@@ -545,6 +545,11 @@ std::chrono::nanoseconds FrameOffset(uint64_t frame, bool device) {
 }
 
 void RunCallbacks(uint8_t* base, PPCContext* ctx) {
+  // WARDEN_NO_AUDIO_CALLBACKS=1 (a diagnostic): the title's render callbacks never run.
+  static const bool skip = getenv("WARDEN_NO_AUDIO_CALLBACKS") != nullptr;
+  if (skip) {
+    return;
+  }
   std::array<Client, kMaxClients> clients;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -564,6 +569,18 @@ void RunCallbacks(uint8_t* base, PPCContext* ctx) {
       continue;
     }
     ctx->r3.u64 = client.argument_cell;
+#ifdef DAI_INTERRUPT_MASKING
+    // WARDEN_AUDIO_CORE_LOCKS=1 (a diagnostic): the callback waits until no thread on
+    // any core is in an interrupt-masked section, as an interrupt-level callback would.
+    static const bool core_locks = getenv("WARDEN_AUDIO_CORE_LOCKS") != nullptr;
+    if (core_locks) {
+      for (uint32_t core = 0; core < 6; ++core) PPCCoreLock(core).lock();
+      function(*ctx, base);
+      for (uint32_t core = 6; core-- > 0;) PPCCoreLock(core).unlock();
+      g_callbacks.fetch_add(1, std::memory_order_relaxed);
+      continue;
+    }
+#endif
     function(*ctx, base);
     g_callbacks.fetch_add(1, std::memory_order_relaxed);
   }

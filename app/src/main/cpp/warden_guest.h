@@ -58,6 +58,9 @@ uint32_t AllocateGuestThreadBlock();
 uint32_t CurrentGuestPcr();
 uint32_t CurrentGuestKThread();
 uint32_t CurrentGuestTls();
+// Zeroes a KeTlsAlloc slot's value in every attached thread's TLS block, as the
+// console's KeTlsAlloc/KeTlsFree leave a slot reading 0 on every thread.
+void ClearGuestTlsSlotOnAllThreads(uint32_t slot);
 
 // Gives the calling thread a PPCContext and a guest stack of its own, carved from the
 // guest heap. Idempotent.

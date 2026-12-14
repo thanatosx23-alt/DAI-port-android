@@ -1,0 +1,26 @@
+// Phase 2 host build: the Android key codes warden_input.cc maps, with the NDK's values
+// (android/keycodes.h). No key events reach the host; the table only has to compile.
+#pragma once
+
+enum {
+  AKEYCODE_BACK = 4,
+  AKEYCODE_DPAD_UP = 19,
+  AKEYCODE_DPAD_DOWN = 20,
+  AKEYCODE_DPAD_LEFT = 21,
+  AKEYCODE_DPAD_RIGHT = 22,
+  AKEYCODE_VOLUME_UP = 24,
+  AKEYCODE_MENU = 82,
+  AKEYCODE_BUTTON_A = 96,
+  AKEYCODE_BUTTON_B = 97,
+  AKEYCODE_BUTTON_X = 99,
+  AKEYCODE_BUTTON_Y = 100,
+  AKEYCODE_BUTTON_L1 = 102,
+  AKEYCODE_BUTTON_R1 = 103,
+  AKEYCODE_BUTTON_L2 = 104,
+  AKEYCODE_BUTTON_R2 = 105,
+  AKEYCODE_BUTTON_THUMBL = 106,
+  AKEYCODE_BUTTON_THUMBR = 107,
+  AKEYCODE_BUTTON_START = 108,
+  AKEYCODE_BUTTON_SELECT = 109,
+  AKEYCODE_BUTTON_MODE = 110,
+};
