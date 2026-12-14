@@ -382,6 +382,40 @@ EDITS = [
      "  }\n"
      "\n"
      "  // CPU readback resolve path (if not disabled).\n"),
+    # DAI lighting (2026-12-14): run 39's HDR scene has natural colours, but the
+    # tonemapped picture comes out with red and blue exchanged - the step between is
+    # a 32x32x32 k_8_8_8_8 colour-grading lookup (tfetch3D). 3D textures' guest and
+    # host swizzles are logged (first 16 bindings), and DAO_HACK_3D_SWAP_RB=1 swaps
+    # the red and blue a 3D k_8_8_8_8 texture returns, to test that this is the step.
+    (TC_C, "DAI: 3D textures' swizzle (DAO_HACK_3D_SWAP_RB)",
+     "    binding.host_swizzle =\n"
+     "        GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));\n",
+     "    binding.host_swizzle =\n"
+     "        GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));\n"
+     "    // DAI (lighting): 3D textures' swizzle logged; DAO_HACK_3D_SWAP_RB=1.\n"
+     "    if (binding.key.dimension == xenos::DataDimension::k3D) {\n"
+     "      static const bool dai_swap_rb = [] {\n"
+     "        const char* v = std::getenv(\"DAO_HACK_3D_SWAP_RB\");\n"
+     "        return v && v[0] == '1';\n"
+     "      }();\n"
+     "      uint32_t dai_guest_host_swizzle = binding.host_swizzle;\n"
+     "      if (dai_swap_rb &&\n"
+     "          binding.key.format == xenos::TextureFormat::k_8_8_8_8) {\n"
+     "        uint32_t r = binding.host_swizzle & 7u;\n"
+     "        uint32_t b = (binding.host_swizzle >> 6) & 7u;\n"
+     "        binding.host_swizzle =\n"
+     "            (binding.host_swizzle & ~uint32_t(0x1C7)) | b | (r << 6);\n"
+     "      }\n"
+     "      static std::atomic<int> dai_3d_logged{0};\n"
+     "      if (dai_3d_logged.fetch_add(1, std::memory_order_relaxed) < 16) {\n"
+     "        XELOGI(\"DAI 3D texture @{:08X} fmt {} {}x{}x{} fetch swizzle {:03X} \"\n"
+     "               \"host swizzle {:03X} -> {:03X}\",\n"
+     "               binding.key.base_page << 12, uint32_t(binding.key.format),\n"
+     "               binding.key.GetWidth(), binding.key.GetHeight(),\n"
+     "               binding.key.GetDepthOrArraySize(), uint32_t(fetch.swizzle),\n"
+     "               dai_guest_host_swizzle, binding.host_swizzle);\n"
+     "      }\n"
+     "    }\n"),
     (TC_C, "frame trace: the trace header",
      "#include \"xenia/gpu/shared_memory.h\"\n",
      "#include \"xenia/gpu/shared_memory.h\"\n"
