@@ -424,6 +424,30 @@ the Adreno 730/740/750 (FD740), so it is a candidate for the Adreno 740. It is m
 against the system driver once something draws, as `DRIVERS.md` did. Driver libraries
 are never committed (`.so` is under the material rule).
 
+**On the phone (started 2026-12-14).** The first Android run uses files copied from a
+computer, not the on-device build:
+
+- **Game code:** `tools/dai/build_gamecode.py` compiles the four modules with the NDK
+  (hooks.h forced in, as `daogame`) and links `libdaigame.so`, which names itself
+  (`warden_gamecode_title` "DAI"). The runtime loads it from `files/gamecode/`
+  (`warden_game_library.cc`): `PPCFuncMappings_Default` for the executable, and each
+  DLL's table filled after the modules are registered (`warden_runtime.cc`). The
+  Origins functions the runtime names stay null, as on the host.
+- **Imports:** every import the modules declare must be in `libwarden.so`.
+  `tools/gen_import_stubs.py` now takes the names from `work/dai/ppc` or, without it,
+  from `docs/data/dai-imports.txt`, which `build_gamecode.py` writes.
+- **Lighting:** for Inquisition `warden_gpu.cc` turns on memexport readback and the two
+  fixes the host has on by default (`DAO_HACK_READBACK_SMALL=8192`,
+  `DAO_HACK_3D_SWAP_RB=1`).
+- **Files on the phone** (the app's shared folder, `Android/data/<package>/files/`,
+  which a computer reaches over USB): the play disc's files in `gamedata/`
+  (default.xex, the three DLLs, `Data/`), the four install packages in
+  `content/00000002/<content ID>/` with their `.name` files (the runtime points
+  `WARDEN_PACKAGES_DIR` there), and `gamecode/libdaigame.so`, which the app copies into
+  its private files (a library cannot load from the shared folder). With
+  `gamedata/DA3.Main.xex` present the launcher skips the Origins disc, title update and
+  Build steps (`GameData.isInquisition`).
+
 ## Phase 4 - Android
 
 The inherited app shell, the on-device toolchain (PLAN Phase 12 upstream: the APK

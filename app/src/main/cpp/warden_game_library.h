@@ -38,6 +38,19 @@ bool Loaded();
 // The function table, nullptr-terminated; empty before Load.
 const PPCFuncMapping* Mappings();
 
+// Inquisition's game code (docs/DAI-PLAN.md, Phase 3): one library holding the four
+// modules, each with its own function table, and none of the Origins functions the
+// runtime names. True once such a library is loaded.
+bool IsInquisition();
+
+// A DLL's function table in the loaded library ("DA3.Main.xex" -> its
+// PPCFuncMappings_DA3_Main), nullptr-terminated; nullptr when the library has none.
+const PPCFuncMapping* ModuleMappings(const std::string& file);
+
+// The DLLs Inquisition's library may carry, by file name, for the runtime to fill each
+// one's call table from ModuleMappings once the modules are registered.
+extern const char* const kInquisitionDlls[3];
+
 // The image's layout as the loaded code was translated (ppc_config.h's, at the load).
 uint64_t ImageBase();
 uint64_t ImageSize();

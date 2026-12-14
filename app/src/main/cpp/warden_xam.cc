@@ -412,6 +412,13 @@ constexpr uint32_t kErrorAlreadyExists = 183;
 
 // files/content/<type, 8 hex digits> - where a content type's folders are.
 std::string ContentTypeFolder(uint32_t content_type) {
+  // Inquisition's install packages, when they were copied beside the game's data rather
+  // than installed into the app's own files (warden_runtime.cc sets it).
+  if (content_type == 2) {
+    if (const char* packages = std::getenv("WARDEN_PACKAGES_DIR")) {
+      return packages;
+    }
+  }
   const char* dir = std::getenv("WARDEN_FILES_DIR");
   if (!dir) {
     return std::string();

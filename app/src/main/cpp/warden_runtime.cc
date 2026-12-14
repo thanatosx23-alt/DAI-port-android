@@ -692,6 +692,39 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
   std::string modules_detail;
   const bool modules_ok = boot_image_.loaded &&
                           title_modules::Register(game_data_dir, *memory_, &modules_detail);
+  if (game::IsInquisition()) {
+    // Inquisition's four install packages (disc 1), copied beside the game's data as
+    // content/00000002/<content ID>/ - 6.8 GB that a computer can put in the app's
+    // shared folder but not in its private files.
+    const std::string packages = game_data_dir + "/../content/00000002";
+    struct stat st;
+    if (stat(packages.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      setenv("WARDEN_PACKAGES_DIR", packages.c_str(), 1);
+      XELOGI("boot: install packages from {}", packages);
+    }
+  }
+  if (modules_ok && game::IsInquisition()) {
+    // Inquisition's library carries its DLLs' code too: each one's call table is filled
+    // now, before the launcher loads it (XexLoadImage only maps the image).
+    for (const char* dll : game::kInquisitionDlls) {
+      const PPCFuncMapping* mappings = game::ModuleMappings(dll);
+      if (!mappings) {
+        XELOGW("boot: {} - not in the game's code; calls into it fail", dll);
+        continue;
+      }
+      size_t count = 0;
+      while (mappings[count].host) {
+        ++count;
+      }
+      size_t written = 0;
+      if (title_modules::FillTable(dll, mappings, count, &written)) {
+        XELOGI("boot: {} - {} of {} translated functions in its call table", dll, written,
+               count);
+      } else {
+        XELOGW("boot: {} - not among the game's files", dll);
+      }
+    }
+  }
   if (boot_image_.loaded && !modules_ok) {
     XELOGE("boot: modules: {}", modules_detail);
     guest_boot_.detail = "not attempted - " + modules_detail;

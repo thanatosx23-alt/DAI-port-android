@@ -317,7 +317,10 @@ public final class GameActivity extends Activity {
      * the data is being extracted or asked for, the report is what shows that.
      */
     private void bootWhenReady() {
-        if (!bootWanted || guestBooted || bootPending) {
+        if (!bootWanted || guestBooted || bootPending || inquisitionPreparing) {
+            return;
+        }
+        if (GameData.isInquisition(this) && !GameData.inquisitionCode(this).isFile()) {
             return;
         }
         String gameData = GameData.destination(this).getAbsolutePath();
@@ -1030,6 +1033,25 @@ public final class GameActivity extends Activity {
                     + ". Keep the device charging.";
         }
         state.ready = extracted && usableUpdate && codeReady;
+        if (GameData.isInquisition(this)) {
+            // Phase 3: copied from a computer - ready once the game code is in.
+            boolean code = GameData.inquisitionCode(this).isFile();
+            state.canBuild = false;
+            state.imageValue = "Copied";
+            state.imageDetail = "Dragon Age: Inquisition's files, copied into the app's folder"
+                    + " from a computer.";
+            state.updateValue = "Not needed";
+            state.updateDetail = "Inquisition needs no title update.";
+            state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
+            state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
+                    : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"
+                    + " files/gamecode/, then open the app again.";
+            state.ready = extracted && code && !inquisitionPreparing;
+            state.launchDetail = state.ready ? "Starts Dragon Age: Inquisition."
+                    : "Once the game's code is in (Build, below).";
+            state.status = state.ready ? "Ready" : "Setting up";
+            return state;
+        }
         if (state.ready) {
             state.launchDetail = "Starts Dragon Age: Origins with the settings on the other tabs.";
             state.status = "Ready";
@@ -1358,7 +1380,36 @@ public final class GameActivity extends Activity {
      *       picker if app storage does not already have one.</li>
      * </ol>
      */
+    /** Inquisition's copied folder is being readied (GameData.prepareInquisition). */
+    private volatile boolean inquisitionPreparing;
+
     private void setUpGameData() {
+        if (GameData.isInquisition(this)) {
+            // Phase 3 (docs/DAI-PLAN.md): Inquisition's files copied from a computer -
+            // no disc image to extract, no title update, no Build. The game code is
+            // copied in off the main thread (a few hundred MB), then the game can start.
+            appendReport("GAME DATA\n  Dragon Age: Inquisition, copied to\n    "
+                    + GameData.destination(this).getAbsolutePath() + "\n");
+            inquisitionPreparing = true;
+            new Thread(() -> {
+                String done = GameData.prepareInquisition(GameActivity.this);
+                handler.post(() -> {
+                    inquisitionPreparing = false;
+                    if (!done.isEmpty()) {
+                        appendReport(done);
+                    }
+                    if (!GameData.inquisitionCode(GameActivity.this).isFile()) {
+                        appendReport("  no game code: copy libdaigame.so into the app's"
+                                + " folder, files/gamecode/ (tools/dai/build_gamecode.py)\n");
+                    }
+                    if (optionsPanel != null && preLaunch) {
+                        optionsPanel.setLaunchState(launchState());
+                    }
+                    bootWhenReady();
+                });
+            }, "inquisition-prepare").start();
+            return;
+        }
         java.io.File target = GameData.destination(this);
         boolean extracted = NativeBridge.extractIsComplete(target.getAbsolutePath());
         boolean needImage = false;
