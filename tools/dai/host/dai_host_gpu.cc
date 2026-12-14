@@ -228,6 +228,13 @@ void ApplyCvarsFromEnvironment() {
 
 // Started by dai_host_main.cc before the title's entry point.
 bool DaiHostGpuStart(xe::Memory& memory) {
+  // The two lighting fixes (runs 39 and 40, 2026-12-14), on unless the environment sets
+  // them: small resolves read back (the CPU sets the exposure from an 8x8 luminance
+  // resolve, so without it 3D scenes are 20-50x too dark), and the colour-grading 3D
+  // lookup's red and blue swapped back (without it skin comes out blue). Set either to 0
+  // to turn it off.
+  setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
+  setenv("DAO_HACK_3D_SWAP_RB", "1", 0);
   ApplyCvarsFromEnvironment();
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_graphics) {
