@@ -948,12 +948,14 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     //     host's 135 s stall without it);
     //   - small resolves are read back: the CPU sets the exposure from an 8x8 luminance
     //     resolve, and without it 3D scenes are 20-50x too dark (run 39);
-    //   - the colour-grading 3D lookup's red and blue are swapped back, or skin comes
-    //     out blue (run 40).
+    //   - NOT the host's red/blue swap of the colour-grading 3D lookups (run 40 on the
+    //     PC's lavapipe): on the Fold's Adreno it swaps them a second time - skin, fire
+    //     and the temple came out blue (runs 14-16), right with it off (run 17).
+    //     DAO_HACK_3D_SWAP_RB=1 (files/env-overrides) brings it back.
     // The environment wins for the last two (0 turns either off).
     xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
     setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
-    setenv("DAO_HACK_3D_SWAP_RB", "1", 0);
+    setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "3D lookup red/blue swap ({})", getenv("DAO_HACK_READBACK_SMALL"),
            getenv("DAO_HACK_3D_SWAP_RB"));
