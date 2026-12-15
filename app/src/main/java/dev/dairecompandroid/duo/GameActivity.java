@@ -608,7 +608,7 @@ public final class GameActivity extends Activity {
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Quit Dragon Age: Origins?")
+                .setTitle("Quit Dragon Age: Inquisition?")
                 .setMessage("Progress since the last save will be lost.")
                 .setPositiveButton("Quit", (dialog, which) -> {
                     NativeBridge.requestQuit("the player quit (Back)");
@@ -1053,7 +1053,7 @@ public final class GameActivity extends Activity {
             return state;
         }
         if (state.ready) {
-            state.launchDetail = "Starts Dragon Age: Origins with the settings on the other tabs.";
+            state.launchDetail = "Starts Dragon Age: Inquisition with the settings on the other tabs.";
             state.status = "Ready";
         } else if (codeRunning || codeStarting) {
             state.launchDetail = "Once the game's code is made (Build, below).";
@@ -1258,7 +1258,7 @@ public final class GameActivity extends Activity {
         if (exit.startsWith("error:")) {
             ending = true;
             new android.app.AlertDialog.Builder(this)
-                    .setTitle("Dragon Age: Origins has to close")
+                    .setTitle("Dragon Age: Inquisition has to close")
                     .setMessage(exit.substring("error:".length()))
                     .setCancelable(false)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> endProcess())
@@ -1318,7 +1318,7 @@ public final class GameActivity extends Activity {
             handler.post(() -> {
                 working.dismiss();
                 String text = name != null
-                        ? "The report is in Downloads/Dragon Age Origins:\n\n" + name
+                        ? "The report is in Downloads/Dragon Age Inquisition:\n\n" + name
                                 + "\n\nSend it with a description of what happened - from a"
                                 + " file manager or a messenger. The game ends now."
                                 + (saved == 1 ? "" : saved == 0

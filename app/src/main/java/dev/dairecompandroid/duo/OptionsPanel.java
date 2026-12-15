@@ -427,7 +427,7 @@ final class OptionsPanel {
     void openPreLaunch(LaunchState state) {
         preLaunch = true;
         launch = state;
-        title.setText("Dragon Age: Origins");
+        title.setText("Dragon Age: Inquisition");
         showLaunchRows(true);
         tab = Options.TAB_LAUNCHER;
         selected = LAUNCH_ROW;
