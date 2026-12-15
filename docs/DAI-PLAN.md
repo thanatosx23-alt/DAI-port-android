@@ -447,6 +447,11 @@ computer, not the on-device build:
   its private files (a library cannot load from the shared folder). With
   `gamedata/DA3.Main.xex` present the launcher skips the Origins disc, title update and
   Build steps (`GameData.isInquisition`).
+- **The APK** builds without the player's executable: `tools/dai/default_headers.py`
+  writes default.xex's three generated headers (layout, patched context, import names)
+  into `work/dai/ppc/Default`, which the runtime is compiled against
+  (`gen_cmake_sources.py`); then `./gradlew :app:assembleDebug`. First built
+  2026-12-15 in the cloud (52 MB).
 
 ## Phase 4 - Android
 
