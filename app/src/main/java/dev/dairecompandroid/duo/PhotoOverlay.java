@@ -63,13 +63,13 @@ final class PhotoOverlay {
         bar = new TextView(context);
         bar.setTypeface(Typeface.SERIF);
         bar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        bar.setTextColor(0xFFE8DCC0);
+        bar.setTextColor(0xFFDDEBE3);
         bar.setGravity(Gravity.CENTER);
         int pad = dp(8);
         bar.setPadding(pad * 2, pad / 2, pad * 2, pad / 2);
         GradientDrawable back = new GradientDrawable();
         back.setColor(0xB80E0B09);
-        back.setStroke(dp(1), 0xFF8C6D1F);
+        back.setStroke(dp(1), 0xFF2A7A55);
         back.setCornerRadius(dp(4));
         bar.setBackground(back);
         bar.setVisibility(View.GONE);
@@ -81,7 +81,7 @@ final class PhotoOverlay {
         saved = new TextView(context);
         saved.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         saved.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        saved.setTextColor(0xFFC9A227);
+        saved.setTextColor(0xFF4FD08A);
         saved.setPadding(pad * 2, pad / 2, pad * 2, pad / 2);
         GradientDrawable savedBack = new GradientDrawable();
         savedBack.setColor(0xB80E0B09);

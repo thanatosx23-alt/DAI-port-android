@@ -118,8 +118,8 @@ public final class GameActivity extends Activity {
         // a frame to look at instead; until then, reading it off the handheld's screen
         // beats reading logcat on another machine.
         report = new TextView(this);
-        report.setTextColor(0xFFC9A227);
-        report.setBackgroundColor(0xC014110F);
+        report.setTextColor(0xFF4FD08A);
+        report.setBackgroundColor(0xC00C161D);
         report.setTextSize(11f);
         report.setPadding(24, 24, 24, 24);
         report.setTypeface(android.graphics.Typeface.MONOSPACE);

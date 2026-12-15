@@ -108,7 +108,7 @@ final class TouchControls extends View {
         }
     }
 
-    private static final int GOLD = 0xFFC9A227;
+    private static final int GOLD = 0xFF4FD08A;
     private final Button[] buttons = {
         // Xbox's colours, Xbox's places.
         new Button("A", A, "A", 0xFF5DBB4C, 0.885f, 0.66f, 0.068f, false),
@@ -829,11 +829,11 @@ final class TouchControls extends View {
         fill.setColor(0xC0C9A227);
         canvas.drawRoundRect(doneBox, pillH / 2f, pillH / 2f, fill);
         fill.setColor(0x80100C08);
-        ring.setColor(0xB0C9A227);
+        ring.setColor(0xB04FD08A);
         canvas.drawRoundRect(resetBox, pillH / 2f, pillH / 2f, fill);
         canvas.drawRoundRect(resetBox, pillH / 2f, pillH / 2f, ring);
         text.setTextSize(pillH * 0.5f);
-        text.setColor(0xFF161210);
+        text.setColor(0xFF0B1418);
         canvas.drawText("Done", doneBox.centerX(), doneBox.centerY() + pillH * 0.17f, text);
         text.setColor(0xE0C9A227);
         canvas.drawText("Reset", resetBox.centerX(), resetBox.centerY() + pillH * 0.17f, text);
@@ -864,8 +864,8 @@ final class TouchControls extends View {
             float oy = cy + offsets[i][1] * arm * 0.62f;
             boolean down = picked || (dpad & bits[i]) != 0;
             box.set(ox - half, oy - half, ox + half, oy + half);
-            fill.setColor(down ? 0xB0C9A227 : 0x55100C08);
-            ring.setColor(down ? 0xFFC9A227 : 0xB0C9A227);
+            fill.setColor(down ? 0xB04FD08A : 0x55100C08);
+            ring.setColor(down ? 0xFF4FD08A : 0xB04FD08A);
             canvas.drawRoundRect(box, half * 0.3f, half * 0.3f, fill);
             canvas.drawRoundRect(box, half * 0.3f, half * 0.3f, ring);
         }
