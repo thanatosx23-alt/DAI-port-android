@@ -1,2 +1,2 @@
-Phase 3 test build of the Android app (no game files or game code inside).
-SHA-256 4514e0ecf41c1502fc600a4a6712b003fd34514954fa4da8ba50fcf5fa73e158
+Phase 3 test build of the DAI Mobile Android app (no game files or game code inside).
+SHA-256 021bc12a55d4c7566e8a181d5a7b02e693c07d01f6334479eb306ec58ecd5357
