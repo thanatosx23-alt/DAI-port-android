@@ -784,7 +784,7 @@ final class TouchControls extends View {
         for (int i = 0; i < buttons.length; i++) {
             Button button = buttons[i];
             boolean down = editing ? dragged(i) : (held & button.bit) != 0;
-            fill.setColor(down ? (button.colour & 0x00FFFFFF) | 0xB0000000 : 0x55100C08);
+            fill.setColor(down ? (button.colour & 0x00FFFFFF) | 0xB0000000 : 0x550B1418);
             ring.setColor((button.colour & 0x00FFFFFF) | (down ? 0xFF000000 : 0xB0000000));
             if (button.pill) {
                 box.set(button.x - button.r * 1.9f, button.y - button.r,
@@ -826,19 +826,19 @@ final class TouchControls extends View {
         doneBox.set(w / 2f + gap / 2f, top, w / 2f + gap / 2f + doneW, top + pillH);
         resetBox.set(w / 2f - gap / 2f - resetW, top, w / 2f - gap / 2f, top + pillH);
         ring.setStrokeWidth(h * 0.003f);
-        fill.setColor(0xC0C9A227);
+        fill.setColor(0xC04FD08A);
         canvas.drawRoundRect(doneBox, pillH / 2f, pillH / 2f, fill);
-        fill.setColor(0x80100C08);
+        fill.setColor(0x800B1418);
         ring.setColor(0xB04FD08A);
         canvas.drawRoundRect(resetBox, pillH / 2f, pillH / 2f, fill);
         canvas.drawRoundRect(resetBox, pillH / 2f, pillH / 2f, ring);
         text.setTextSize(pillH * 0.5f);
         text.setColor(0xFF0B1418);
         canvas.drawText("Done", doneBox.centerX(), doneBox.centerY() + pillH * 0.17f, text);
-        text.setColor(0xE0C9A227);
+        text.setColor(0xE04FD08A);
         canvas.drawText("Reset", resetBox.centerX(), resetBox.centerY() + pillH * 0.17f, text);
         text.setTextSize(pillH * 0.36f);
-        text.setColor(0xB0D8CFC0);
+        text.setColor(0xB0D0E2D8);
         canvas.drawText("Drag the controls where you want them", w / 2f,
                 top + pillH + pillH * 0.55f, text);
     }
@@ -846,12 +846,12 @@ final class TouchControls extends View {
     private void drawStick(Canvas canvas, float cx, float cy, float sx, float sy, float h,
                            boolean picked) {
         float reach = STICK_REACH * h * scale;
-        fill.setColor(picked ? 0x80C9A227 : 0x40100C08);
-        ring.setColor(0x90C9A227);
+        fill.setColor(picked ? 0x804FD08A : 0x400B1418);
+        ring.setColor(0x904FD08A);
         canvas.drawCircle(cx, cy, reach * 1.15f, fill);
         canvas.drawCircle(cx, cy, reach * 1.15f, ring);
         boolean moved = sx != 0 || sy != 0;
-        fill.setColor(moved ? 0xC0C9A227 : 0x80C9A227);
+        fill.setColor(moved ? 0xC04FD08A : 0x804FD08A);
         canvas.drawCircle(cx + sx * reach, cy - sy * reach, reach * 0.45f, fill);
     }
 
@@ -864,7 +864,7 @@ final class TouchControls extends View {
             float oy = cy + offsets[i][1] * arm * 0.62f;
             boolean down = picked || (dpad & bits[i]) != 0;
             box.set(ox - half, oy - half, ox + half, oy + half);
-            fill.setColor(down ? 0xB04FD08A : 0x55100C08);
+            fill.setColor(down ? 0xB04FD08A : 0x550B1418);
             ring.setColor(down ? 0xFF4FD08A : 0xB04FD08A);
             canvas.drawRoundRect(box, half * 0.3f, half * 0.3f, fill);
             canvas.drawRoundRect(box, half * 0.3f, half * 0.3f, ring);
