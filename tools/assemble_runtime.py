@@ -6965,9 +6965,17 @@ EDITS = [
      "                readback_bytes += memexport_range.size_bytes;\n"
      "              }\n",
      "          if (dfn.vkMapMemory(device, memexport_readback_buffer_memory_, 0,\n"
-     "                              VkDeviceSize(memexport_total_size) * 2, 0,\n"
+     "                              VK_WHOLE_SIZE, 0,  // DAI: whole, to invalidate it\n"
      "                              &mapped_data) == VK_SUCCESS) {\n"
      "            if (mapped_data) {\n"
+     "              // DAI (Phase 3): non-coherent cached memory (Adreno) - see the GPU's\n"
+     "              // writes, not stale cache lines.\n"
+     "              VkMappedMemoryRange dai_invalidate = {};\n"
+     "              dai_invalidate.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;\n"
+     "              dai_invalidate.memory = memexport_readback_buffer_memory_;\n"
+     "              dai_invalidate.offset = 0;\n"
+     "              dai_invalidate.size = VK_WHOLE_SIZE;\n"
+     "              dfn.vkInvalidateMappedMemoryRanges(device, 1, &dai_invalidate);\n"
      "              // DAI: the dwords that differ from the copy made before the draw.\n"
      "              const uint32_t* dai_before = static_cast<const uint32_t*>(mapped_data);\n"
      "              const uint32_t* dai_after = dai_before + memexport_total_size / 4;\n"
@@ -6983,7 +6991,49 @@ EDITS = [
      "                }\n"
      "                dai_before += dai_dwords;\n"
      "                dai_after += dai_dwords;\n"
+     "              }\n"
+     "              {\n"
+     "                // DAI (Phase 3): a trace of the readback, to tell a GPU that never\n"
+     "                // memexports from one whose result does not reach guest memory.\n"
+     "                static uint64_t dai_readbacks = 0;\n"
+     "                ++dai_readbacks;\n"
+     "                if (dai_readbacks <= 16 || (dai_readbacks % 1000) == 0) {\n"
+     "                  const uint32_t* dai_b = static_cast<const uint32_t*>(mapped_data);\n"
+     "                  const uint32_t* dai_a = dai_b + memexport_total_size / 4;\n"
+     "                  uint32_t dai_changed = 0;\n"
+     "                  for (uint32_t i = 0; i < memexport_total_size / 4; ++i) {\n"
+     "                    dai_changed += dai_a[i] != dai_b[i];\n"
+     "                  }\n"
+     "                  XELOGI(\"DAI memexport readback #{}: {} ranges, first {:08X}+{:X}, \"\n"
+     "                         \"{} of {} dwords changed\",\n"
+     "                         dai_readbacks, memexport_ranges_.size(),\n"
+     "                         memexport_ranges_[0].base_address_dwords << 2,\n"
+     "                         memexport_ranges_[0].size_bytes, dai_changed,\n"
+     "                         memexport_total_size / 4);\n"
+     "                }\n"
      "              }\n"),
+    # DAI (Phase 3, phone): the readback buffers are HOST_CACHED memory, which on the
+    # Adreno driver is not HOST_COHERENT, so without an invalidate the CPU reads stale
+    # cache lines: the memexport readback saw "before" == "after" and wrote nothing
+    # back (DA3.Main's GPU-started lightTileSetup job never ran - the GPU waited
+    # forever on 0F96D0FE), and resolve readback (the exposure fix) read old data.
+    # lavapipe's and desktop drivers' cached memory is coherent, so the host never
+    # showed it.
+    (VCP_C, "DAI: resolve readback invalidates the mapped readback memory",
+     "      if (dfn.vkMapMemory(device, rb.memories[read_index], 0, readback_length,\n"
+     "                          0, &mapped_data) == VK_SUCCESS) {\n"
+     "        // Memory accessibility already checked at the start of this function.\n",
+     "      if (dfn.vkMapMemory(device, rb.memories[read_index], 0, VK_WHOLE_SIZE,\n"
+     "                          0, &mapped_data) == VK_SUCCESS) {\n"
+     "        // DAI (Phase 3): non-coherent cached memory (Adreno) - see the GPU's\n"
+     "        // writes, not stale cache lines.\n"
+     "        VkMappedMemoryRange dai_invalidate = {};\n"
+     "        dai_invalidate.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;\n"
+     "        dai_invalidate.memory = rb.memories[read_index];\n"
+     "        dai_invalidate.offset = 0;\n"
+     "        dai_invalidate.size = VK_WHOLE_SIZE;\n"
+     "        dfn.vkInvalidateMappedMemoryRanges(device, 1, &dai_invalidate);\n"
+     "        // Memory accessibility already checked at the start of this function.\n"),
     # DAI (Phase 2): with no presenter (the headless Linux host) the swap returned
     # before EndSubmission(true), so no frame ever closed: per-frame resources
     # (transient descriptor sets, upload pools) were never recycled and lavapipe's
