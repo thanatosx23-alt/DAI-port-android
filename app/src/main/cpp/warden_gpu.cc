@@ -756,6 +756,29 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     }
     fclose(file);
   }
+  // DAI (Phase 3): files/env-overrides - NAME=VALUE lines set before everything else
+  // (they win over the defaults below), for one-run tests without a new build, such
+  // as DAO_HACK_3D_SWAP_RB=0.
+  if (FILE* file = fopen((capture_dir + "/env-overrides").c_str(), "r")) {
+    char line[256];
+    while (fgets(line, sizeof(line), file)) {
+      std::string text(line);
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r' ||
+                               text.back() == ' ')) {
+        text.pop_back();
+      }
+      const size_t equals = text.find('=');
+      if (text.empty() || text[0] == '#' || equals == std::string::npos ||
+          equals == 0) {
+        continue;
+      }
+      const std::string name = text.substr(0, equals);
+      const std::string value = text.substr(equals + 1);
+      setenv(name.c_str(), value.c_str(), 1);
+      XELOGW("GPU: files/env-overrides sets {}={}", name, value);
+    }
+    fclose(file);
+  }
   for (const char* hack : {"rt-readback", "no-sparse", "vk-validation", "resolve-readback",
                            "no-cull", "no-depth-test", "depth-always", "msaa-2x-as-4x",
                            "ps-red", "no-a0", "no-nmin", "vs-probe", "skip-vs",
