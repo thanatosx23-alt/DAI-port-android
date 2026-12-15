@@ -6962,6 +6962,40 @@ EDITS = [
     (VCP_C, "DAI: memexport readback - copied after the before-draw copy",
      "          copy_region.dstOffset = readback_buffer_offset;\n",
      "          copy_region.dstOffset = memexport_total_size + readback_buffer_offset;\n"),
+    (VCP_C, "DAI: memexport readback - the barrier after the draw is submitted before the copy",
+     "        // Ensure shared memory is ready for transfer.\n"
+     "        shared_memory_->Use(VulkanSharedMemory::Usage::kRead);\n",
+     "        // Ensure shared memory is ready for transfer.\n"
+     "        shared_memory_->Use(VulkanSharedMemory::Usage::kRead);\n"
+     "        // DAI (Phase 3, phone): Use only queues the draw-to-transfer barrier;\n"
+     "        // without submitting it the copy below had no barrier after the draw, so\n"
+     "        // on the Adreno (a tiler running work out of order) it read the export\n"
+     "        // range before the vertex shader's stores landed and no export ever\n"
+     "        // reached guest memory - DA3.Main's job start among them, the GPU then\n"
+     "        // waiting forever on 0F96D0FE. Lavapipe on the PC runs in order.\n"
+     "        SubmitBarriers(true);\n"),
+    (VCP_C, "DAI: memexport readback - the copies are made visible to the host",
+     "        // Wait for GPU to finish (SYNCHRONIZATION STALL)\n",
+     "        // DAI (Phase 3): the transfer writes made visible to the CPU's reads.\n"
+     "        PushBufferMemoryBarrier(readback_buffer, 0, VK_WHOLE_SIZE,\n"
+     "                                VK_PIPELINE_STAGE_TRANSFER_BIT,\n"
+     "                                VK_PIPELINE_STAGE_HOST_BIT,\n"
+     "                                VK_ACCESS_TRANSFER_WRITE_BIT,\n"
+     "                                VK_ACCESS_HOST_READ_BIT);\n"
+     "        SubmitBarriers(true);\n"
+     "        // Wait for GPU to finish (SYNCHRONIZATION STALL)\n"),
+    (VCP_C, "DAI: resolve readback - the barrier after the resolve is submitted before the copy",
+     "      shared_memory_->Use(VulkanSharedMemory::Usage::kRead);\n"
+     "\n"
+     "      VkBufferCopy copy_region = {};\n"
+     "      copy_region.srcOffset = written_address;\n",
+     "      shared_memory_->Use(VulkanSharedMemory::Usage::kRead);\n"
+     "      // DAI (Phase 3): submitted, or the copy can run before the resolve's\n"
+     "      // writes land (Adreno), as with the memexport readback.\n"
+     "      SubmitBarriers(true);\n"
+     "\n"
+     "      VkBufferCopy copy_region = {};\n"
+     "      copy_region.srcOffset = written_address;\n"),
     (VCP_C, "DAI: memexport readback - only the dwords the draw changed reach guest memory",
      "          if (dfn.vkMapMemory(device, memexport_readback_buffer_memory_, 0,\n"
      "                              memexport_total_size, 0,\n"
