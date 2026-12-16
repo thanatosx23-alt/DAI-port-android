@@ -956,11 +956,6 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
     setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
-    // TEST (2026-12-16): the Fade-to-cell loop first showed with the deferred memexport
-    // readback (run15), which writes a draw's exports to guest memory a submission
-    // later and can overwrite what the CPU wrote meanwhile. This build waits per draw
-    // again, as run14 did; DAI_DEFER_MEMEXPORT_READBACK=1 turns deferring back on.
-    setenv("DAI_DEFER_MEMEXPORT_READBACK", "0", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "3D lookup red/blue swap ({})", getenv("DAO_HACK_READBACK_SMALL"),
            getenv("DAO_HACK_3D_SWAP_RB"));
