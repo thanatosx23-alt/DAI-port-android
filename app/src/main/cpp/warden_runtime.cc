@@ -39,6 +39,7 @@ void RequestCheat(const std::string& name, const std::string& value);
 #include "warden_suspend.h"
 #include "warden_thermal.h"
 #include "warden_vulkan_loader.h"
+#include "xenia/base/clock.h"
 #include "xenia/base/logging.h"
 #include "xenia/ui/vulkan/vulkan_device.h"
 #include "xenia/ui/vulkan/vulkan_instance.h"
@@ -270,6 +271,17 @@ bool Runtime::Startup(const std::string& data_dir) {
   xe::InitializeLogging("warden");
   XELOGI("Dragon Age Origins Recomp Android Duo: native runtime starting, data dir {}", data_dir);
   debug_mode::LogHeader(data_dir_);
+
+  // The Xenon's timebase runs at 50 MHz. Xenia's Emulator sets that (emulator.cc); the
+  // runtime never did, so the guest clock ran at the host counter's rate - 1 GHz
+  // (CLOCK_MONOTONIC_RAW in nanoseconds) - 20 times the console's. A title that keeps the
+  // timebase's low 32 bits saw them wrap every 4.3 s instead of every 86 s, and one that
+  // takes the 50 MHz for granted rather than asking KeQueryPerformanceFrequency saw
+  // time at the wrong rate (DAI, Phase 3: the prologue's Fade-to-cell cut never made).
+  // Set before any guest code or the GPU reads the clock.
+  xe::Clock::set_guest_tick_frequency(50000000);
+  XELOGI("guest clock: {} Hz (host counter {} Hz)", xe::Clock::guest_tick_frequency(),
+         xe::Clock::host_tick_frequency_platform());
 
   // Guest memory first. It reserves 4 GiB of address space and installs a fault
   // handler, and if either fails there is no point creating a Vulkan device.
