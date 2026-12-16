@@ -956,6 +956,11 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
     setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
+    // TEST (2026-12-16): the Inquisitor's face in the Haven cell came out as scrambled
+    // blocks. Frostbite bakes the face's texture on the GPU and the cell may read the
+    // result in another format; the direct resolve (straight from the render target,
+    // Origins' 3.8) is off here to see whether it is the cause.
+    setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "3D lookup red/blue swap ({})", getenv("DAO_HACK_READBACK_SMALL"),
            getenv("DAO_HACK_3D_SWAP_RB"));
