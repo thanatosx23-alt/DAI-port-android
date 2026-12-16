@@ -61,7 +61,10 @@ int Multiplier() { return int(warden_frame_generation_count()) + 1; }
 void PaceFrame() {
   using Clock = std::chrono::steady_clock;
   const double rate = TitleFrameRate();
-  if (rate == 30.0 || rate == 60.0) {
+  // Inquisition (Phase 3) has no swap interrupt hook (tu6_sub_82D9E0F8 is Origins'), so at
+  // 30 and 60 nothing else holds it to the rate: it presented loading screens at ~500 fps,
+  // and its prologue's Fade-to-cell step is known to break when the frame rate is off.
+  if ((rate == 30.0 || rate == 60.0) && !game::IsInquisition()) {
     t_next_frame = {};
     return;
   }
