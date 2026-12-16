@@ -74,6 +74,11 @@ struct Heap {
   // adjacent ranges merged, handed out again before the cursor moves on (DAI, Phase 3:
   // the 64 KiB region ran out on the way from the Haven cell to the valley).
   std::map<uint32_t, uint32_t> released;
+  // What the bump regions handed out, base -> size, whatever the title later commits
+  // inside it: a commit at a reservation's base splits its region in virtual_regions, so
+  // a release looked up there freed only the commit and leaked the rest (2026-12-16:
+  // 2 and 8 MB reservations, 1.77 GB of address space gone in 87 minutes).
+  std::map<uint32_t, uint32_t> reservations;
   uint64_t reused_bytes = 0;
   uint32_t reuses = 0;
 };
@@ -192,6 +197,7 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
     for (uint32_t index = at >> 12; index < ((uint64_t(at) + rounded) >> 12); ++index) {
       heap.decommitted[index >> 6] &= ~(uint64_t(1) << (index & 63));
     }
+    heap.reservations[at] = rounded;
     heap.reused_bytes += rounded;
     if (++heap.reuses <= 4 || (heap.reuses & (heap.reuses - 1)) == 0) {
       XELOGI("guest heap: released space reused at {:08X} ({} bytes; {} reuses, {} MB)", at,
@@ -230,6 +236,7 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
     base = other_base;
   }
   *cursor = base + rounded;
+  heap.reservations[base] = rounded;
   out_base = base;
   out_size = rounded;
   heap.allocated += rounded;
@@ -353,12 +360,22 @@ void MarkGuestMemoryDecommitted(uint32_t address, uint32_t size, uint32_t free_t
   if (address >= kVirtualSpaceEnd) {
     return;
   }
-  // MEM_RELEASE with size 0 frees the whole allocation made at that base.
-  if (!size && (free_type & 0x8000u)) {
-    size = heap.virtual_regions.SizeAt(address);
+  if (free_type & 0x8000u) {
+    // MEM_RELEASE frees the whole allocation made at that base (the size passed is 0, or
+    // the allocation's).
+    const auto reservation = heap.reservations.find(address);
+    if (reservation != heap.reservations.end()) {
+      size = reservation->second;
+      heap.reservations.erase(reservation);
+    } else if (!size) {
+      size = heap.virtual_regions.SizeAt(address);
+    }
     // A whole allocation from the bump regions released: its space can be handed out
     // again (AllocateGuestMemory).
     if (size && address >= kSmallPageBase && uint64_t(address) + size <= kLargePageEnd) {
+      // Every region inside it forgotten (commits split it): one region over the whole
+      // range, then removed.
+      heap.virtual_regions.Add(address, size, 0);
       heap.virtual_regions.Remove(address);
       uint32_t start = address;
       uint64_t end = uint64_t(address) + size;
@@ -377,6 +394,13 @@ void MarkGuestMemoryDecommitted(uint32_t address, uint32_t size, uint32_t free_t
         next = heap.released.erase(next);
       }
       heap.released[start] = uint32_t(end - start);
+      static uint32_t releases = 0;
+      static uint64_t released_bytes = 0;
+      released_bytes += size;
+      if (++releases <= 4 || (releases & (releases - 1)) == 0) {
+        XELOGI("guest heap: {:08X} released ({} bytes; {} releases, {} MB)", address, size,
+               releases, released_bytes >> 20);
+      }
     }
   }
   if (!size) {
