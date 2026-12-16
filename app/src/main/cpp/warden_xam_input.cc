@@ -242,6 +242,28 @@ PPC_FUNC(__imp__XamInputGetState) {
     XELOGI("[{}] XamInputGetState(user {}, flags {:08X}) -> the pad in slot {}, polled "
            "from here on", warden::CurrentGuestThreadName(), user_index, flags, slot);
   }
+  // DAI (Phase 3): what the game sees of the first pad, each change of the buttons, a
+  // trigger past 30 or a stick past its dead zone (7849), up to 4000 changes - whether a
+  // press the player never made (a stuck touch, the deck) skips the prologue's cut to the
+  // Haven cell, as skipping it is known to on PC.
+  if (slot == 0) {
+    static std::mutex seen_mutex;
+    static uint32_t seen = 0xFFFFFFFFu;
+    static int seen_logged = 0;
+    auto zone = [](int16_t v) { return v > 7849 ? 1u : v < -7849 ? 2u : 0u; };
+    const uint32_t now = uint32_t(state.buttons) | (state.left_trigger > 30 ? 1u << 16 : 0) |
+                         (state.right_trigger > 30 ? 1u << 17 : 0) |
+                         zone(state.thumb_lx) << 18 | zone(state.thumb_ly) << 20 |
+                         zone(state.thumb_rx) << 22 | zone(state.thumb_ry) << 24;
+    std::lock_guard<std::mutex> lock(seen_mutex);
+    if (now != seen && seen_logged < 4000) {
+      ++seen_logged;
+      seen = now;
+      XELOGI("input: pad 0 buttons {:04X} lt {} rt {} left {},{} right {},{}", state.buttons,
+             state.left_trigger, state.right_trigger, state.thumb_lx, state.thumb_ly,
+             state.thumb_rx, state.thumb_ry);
+    }
+  }
   if (state_address) {
     PPC_STORE_U32(state_address, number);
     WriteGamepad(base, state_address + 4, state);
