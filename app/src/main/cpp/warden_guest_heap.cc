@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 #include <vector>
@@ -69,6 +70,12 @@ struct Heap {
   // from memory the title expected to be zero).
   std::vector<uint64_t> decommitted = std::vector<uint64_t>(0x80000000u / 0x1000u / 64u, 0);
   uint64_t recommit_zeroed_pages = 0;
+  // Address space the title released (MEM_RELEASE) from the bump regions, base -> size,
+  // adjacent ranges merged, handed out again before the cursor moves on (DAI, Phase 3:
+  // the 64 KiB region ran out on the way from the Haven cell to the valley).
+  std::map<uint32_t, uint32_t> released;
+  uint64_t reused_bytes = 0;
+  uint32_t reuses = 0;
 };
 
 constexpr uint32_t kVirtualSpaceEnd = 0x80000000;
@@ -107,6 +114,29 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
   if (requested_base) {
     out_base = requested_base & ~(page - 1);
     out_size = rounded;
+    // Released space taken back by address is no longer free to hand out.
+    {
+      const uint64_t end = uint64_t(out_base) + out_size;
+      auto it = heap.released.lower_bound(out_base);
+      if (it != heap.released.begin()) {
+        --it;
+      }
+      while (it != heap.released.end() && it->first < end) {
+        const uint32_t r_start = it->first;
+        const uint64_t r_end = uint64_t(r_start) + it->second;
+        if (r_end <= out_base) {
+          ++it;
+          continue;
+        }
+        it = heap.released.erase(it);
+        if (r_start < out_base) {
+          heap.released[r_start] = out_base - r_start;
+        }
+        if (r_end > end) {
+          heap.released[uint32_t(end)] = uint32_t(r_end - end);
+        }
+      }
+    }
     // Pages decommitted earlier come back zero-filled, as on the console.
     if (out_base < kVirtualSpaceEndForZeroing) {
       const uint32_t first = out_base >> 12;
@@ -142,16 +172,64 @@ uint32_t AllocateGuestMemory(uint32_t requested_base, uint32_t size,
     return kStatusSuccess;
   }
 
-  const bool small = page < kLargePageSize;
-  uint32_t& cursor = small ? heap.small_next : heap.large_next;
-  const uint32_t limit = small ? kSmallPageEnd : kLargePageEnd;
-  const uint32_t base = RoundUp(cursor, page);
-  if (base > limit || rounded > limit - base) {
-    XELOGE("guest heap exhausted: wanted {} bytes at {:08X}, limit {:08X}", rounded,
-           base, limit);
-    return kStatusNoMemory;
+  // Released space first (first fit, aligned to the page), zero-filled as the console
+  // hands out fresh pages.
+  for (auto it = heap.released.begin(); it != heap.released.end(); ++it) {
+    const uint32_t start = it->first;
+    const uint64_t end = uint64_t(start) + it->second;
+    const uint32_t at = RoundUp(start, page);
+    if (at < start || uint64_t(at) + rounded > end) {
+      continue;
+    }
+    heap.released.erase(it);
+    if (at > start) {
+      heap.released[start] = at - start;
+    }
+    if (uint64_t(at) + rounded < end) {
+      heap.released[at + rounded] = uint32_t(end - (uint64_t(at) + rounded));
+    }
+    std::memset(GuestMemoryBase() + at, 0, rounded);
+    for (uint32_t index = at >> 12; index < ((uint64_t(at) + rounded) >> 12); ++index) {
+      heap.decommitted[index >> 6] &= ~(uint64_t(1) << (index & 63));
+    }
+    heap.reused_bytes += rounded;
+    if (++heap.reuses <= 4 || (heap.reuses & (heap.reuses - 1)) == 0) {
+      XELOGI("guest heap: released space reused at {:08X} ({} bytes; {} reuses, {} MB)", at,
+             rounded, heap.reuses, heap.reused_bytes >> 20);
+    }
+    out_base = at;
+    out_size = rounded;
+    heap.allocated += rounded;
+    ++heap.allocations;
+    heap.virtual_regions.Add(out_base, out_size, protect);
+    return kStatusSuccess;
   }
-  cursor = base + rounded;
+
+  const bool small = page < kLargePageSize;
+  uint32_t* cursor = small ? &heap.small_next : &heap.large_next;
+  uint32_t limit = small ? kSmallPageEnd : kLargePageEnd;
+  uint32_t base = RoundUp(*cursor, page);
+  if (base > limit || rounded > limit - base) {
+    // The other region, at this page size, before giving up (the title's 64 KiB
+    // reservations outgrew theirs while the 4 KiB region sat mostly unused).
+    uint32_t* other = small ? &heap.large_next : &heap.small_next;
+    const uint32_t other_limit = small ? kLargePageEnd : kSmallPageEnd;
+    const uint32_t other_base = RoundUp(*other, page);
+    if (other_base > other_limit || rounded > other_limit - other_base) {
+      XELOGE("guest heap exhausted: wanted {} bytes at {:08X}, limit {:08X}", rounded,
+             base, limit);
+      return kStatusNoMemory;
+    }
+    static bool said = false;
+    if (!said) {
+      said = true;
+      XELOGW("guest heap: the {} KiB-page region is full; continuing in the other one at "
+             "{:08X}", page >> 10, other_base);
+    }
+    cursor = other;
+    base = other_base;
+  }
+  *cursor = base + rounded;
   out_base = base;
   out_size = rounded;
   heap.allocated += rounded;
@@ -278,6 +356,28 @@ void MarkGuestMemoryDecommitted(uint32_t address, uint32_t size, uint32_t free_t
   // MEM_RELEASE with size 0 frees the whole allocation made at that base.
   if (!size && (free_type & 0x8000u)) {
     size = heap.virtual_regions.SizeAt(address);
+    // A whole allocation from the bump regions released: its space can be handed out
+    // again (AllocateGuestMemory).
+    if (size && address >= kSmallPageBase && uint64_t(address) + size <= kLargePageEnd) {
+      heap.virtual_regions.Remove(address);
+      uint32_t start = address;
+      uint64_t end = uint64_t(address) + size;
+      auto next = heap.released.lower_bound(start);
+      if (next != heap.released.begin()) {
+        auto prev = std::prev(next);
+        if (uint64_t(prev->first) + prev->second >= start) {
+          start = prev->first;
+          end = std::max<uint64_t>(end, uint64_t(prev->first) + prev->second);
+          heap.released.erase(prev);
+        }
+      }
+      next = heap.released.lower_bound(start);
+      while (next != heap.released.end() && next->first <= end) {
+        end = std::max<uint64_t>(end, uint64_t(next->first) + next->second);
+        next = heap.released.erase(next);
+      }
+      heap.released[start] = uint32_t(end - start);
+    }
   }
   if (!size) {
     return;
@@ -363,11 +463,10 @@ PPC_FUNC(__imp__NtAllocateVirtualMemory) {
 
 // NTSTATUS NtFreeVirtualMemory(PVOID* base, PSIZE_T size, ULONG free_type, ULONG debug)
 //
-// Accepted, and the range kept: this heap does not reuse address space yet, so a
-// free is a leak of address space (not of host memory - untouched pages cost nothing,
-// and the reservation is 4 GiB). Success rather than the stub's failure, which the
-// title's allocator treats as corruption. Counted, so the leak is visible if it ever
-// matters.
+// Accepted. A decommit keeps the range (its pages come back zeroed if committed again);
+// a whole allocation released goes back to the heap for reuse (MarkGuestMemoryDecommitted).
+// Success rather than the stub's failure, which the title's allocator treats as
+// corruption.
 PPC_FUNC(__imp__NtFreeVirtualMemory) {
   const uint32_t base_slot = ctx.r3.u32;
   const uint32_t size_slot = ctx.r4.u32;
