@@ -937,6 +937,114 @@ PPC_FUNC(__imp__XamContentClose) {
   FinishContent(ctx, base, overlapped, kErrorSuccess);
 }
 
+// Three content calls Inquisition makes around its saves that Origins never did; the
+// generated stubs answered each with ERROR_FUNCTION_FAILED and left the overlapped
+// pending. Inquisition's prologue autosave never appeared (2026-12-16: no save at all
+// after the temple), and the game did not move on to the Haven cell - on PC that cut is
+// known to hang on the autosave after the first cutscene. Answered as Xenia does
+// (xam_content.cc).
+namespace {
+
+// The content's folder from an XCONTENT_DATA (type +4, file name +0x108), or "".
+std::string ContentFolder(uint8_t* base, uint32_t data) {
+  if (!data) {
+    return std::string();
+  }
+  std::string name;
+  for (uint32_t i = 0; i < 42; ++i) {
+    const char c = char(PPC_LOAD_U8(data + 0x108 + i));
+    if (!c) {
+      break;
+    }
+    name += c;
+  }
+  const std::string type_folder = ContentTypeFolder(PPC_LOAD_U32(data + 4));
+  if (!IsContentName(name) || type_folder.empty()) {
+    return std::string();
+  }
+  return type_folder + "/" + name;
+}
+
+}  // namespace
+
+// DWORD XamContentSetThumbnail(DWORD user, const XCONTENT_DATA* data, const void* image,
+//                              DWORD image_size, XOVERLAPPED* overlapped)
+//
+// The picture is kept beside the content's folder, as <folder>.thumb (outside it, so it
+// does not matter whether the save is still being written in .writing/).
+PPC_FUNC(__imp__XamContentSetThumbnail) {
+  const std::string folder = ContentFolder(base, ctx.r4.u32);
+  const uint32_t image = ctx.r5.u32;
+  const uint32_t image_size = ctx.r6.u32;
+  const uint32_t overlapped = ctx.r7.u32;
+  if (folder.empty()) {
+    XELOGW("[{}] XamContentSetThumbnail: no usable content name",
+           warden::CurrentGuestThreadName());
+    FinishContent(ctx, base, overlapped, kErrorInvalidParameter);
+    return;
+  }
+  if (image && image_size && image_size <= (8u << 20)) {
+    if (FILE* file = fopen((folder + ".thumb").c_str(), "wb")) {
+      fwrite(base + image, 1, image_size, file);
+      fclose(file);
+    }
+  }
+  XELOGI("[{}] XamContentSetThumbnail({}, {} bytes)", warden::CurrentGuestThreadName(),
+         folder, image_size);
+  FinishContent(ctx, base, overlapped, kErrorSuccess);
+}
+
+// DWORD XamContentDelete(DWORD user, const XCONTENT_DATA* data, XOVERLAPPED* overlapped)
+//
+// Moved to <type>/.backup/ rather than removed, as a replaced save is.
+PPC_FUNC(__imp__XamContentDelete) {
+  const std::string folder = ContentFolder(base, ctx.r4.u32);
+  const uint32_t overlapped = ctx.r5.u32;
+  struct stat st;
+  if (folder.empty() || stat(folder.c_str(), &st) != 0) {
+    XELOGI("[{}] XamContentDelete({}) -> not found", warden::CurrentGuestThreadName(), folder);
+    FinishContent(ctx, base, overlapped, folder.empty() ? kErrorInvalidParameter
+                                                        : kErrorFileNotFound);
+    return;
+  }
+  const size_t slash = folder.rfind('/');
+  const std::string backups = folder.substr(0, slash) + "/.backup";
+  const std::string backup = backups + folder.substr(slash);
+  MakeFolders(backups);
+  RemoveTree(backup);
+  if (rename(folder.c_str(), backup.c_str()) != 0) {
+    RemoveTree(folder);
+  }
+  unlink((folder + ".name").c_str());
+  unlink((folder + ".thumb").c_str());
+  XELOGI("[{}] XamContentDelete({}) -> moved to .backup", warden::CurrentGuestThreadName(),
+         folder);
+  FinishContent(ctx, base, overlapped, kErrorSuccess);
+}
+
+// HRESULT XamUserGetDeviceContext(DWORD user, DWORD unknown, DWORD* context) - as Xenia
+// (xam_input.cc): user 0 (or any) has context 0; the stub answered E_NOTIMPL.
+PPC_FUNC(__imp__XamUserGetDeviceContext) {
+  const uint32_t user = ctx.r3.u32;
+  if (user == 0 || (user & 0xFF) == 0xFF) {
+    if (ctx.r5.u32) {
+      PPC_STORE_U32(ctx.r5.u32, 0);
+    }
+    ctx.r3.u64 = 0;
+  } else {
+    ctx.r3.u64 = kErrorDeviceNotConnected;
+  }
+}
+
+// DWORD XamContentGetLicenseMask(DWORD* mask, XOVERLAPPED* overlapped) - fully licensed.
+PPC_FUNC(__imp__XamContentGetLicenseMask) {
+  if (ctx.r3.u32) {
+    PPC_STORE_U32(ctx.r3.u32, 0xFFFFFFFFu);
+  }
+  XELOGI("[{}] XamContentGetLicenseMask -> all", warden::CurrentGuestThreadName());
+  FinishContent(ctx, base, ctx.r4.u32, kErrorSuccess);
+}
+
 // ---------------------------------------------------------------- the system UI
 //
 // The console's blades - the storage device selector, message boxes, the sign-in and
