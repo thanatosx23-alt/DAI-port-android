@@ -56,12 +56,8 @@ extern "C" void warden_gpu_register_write(uint32_t address, uint32_t value);
 // The prologue records the function entered (warden_trace.cc): the fault report's and the
 // thread report's guest call chains.
 #undef PPC_FUNC_PROLOGUE
-// The flag (warden_trace.cc, set before any guest code runs) is read here, so with the
-// trace off (Debugging Mode off) an entry costs one load and a branch, not a call into
-// the runtime and its thread-local lookup.
 extern "C" void warden_guest_trace(const char* function);
-extern "C" unsigned char warden_guest_trace_on;
-#define PPC_FUNC_PROLOGUE() do { if (__builtin_expect(warden_guest_trace_on != 0, 0)) warden_guest_trace(__func__); } while (0); __builtin_assume(((size_t)base & 0x1F) == 0)
+#define PPC_FUNC_PROLOGUE() warden_guest_trace(__func__); __builtin_assume(((size_t)base & 0x1F) == 0)
 """
 
 # The indirect-call lookup across a title's modules: the runtime's own header, copied in

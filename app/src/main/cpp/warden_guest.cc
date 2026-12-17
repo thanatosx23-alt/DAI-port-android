@@ -28,6 +28,9 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
 #include <vector>
 #include <mutex>
 
@@ -173,6 +176,51 @@ void StoreBe32(uint8_t* base, uint32_t address, uint32_t value) {
   std::memcpy(base + address, &value, sizeof(value));
 }
 
+// KTHREAD +0x58 (Xenia: unk_58) as a running clock. DA3.Main's job workers spin before
+// they block (8451B6D8, DA3.Splash's 88C8A658): they note the current thread's +0x58,
+// spin, and block only once it has moved on by a limit (5000, 84BE7564). No guest code
+// writes it - the console's kernel must advance it - and the runtime left it 0, so
+// an idle worker never blocked: one big core spinning for good (simpleperf on the Fold,
+// 2026-12-17). A thread keeps it at the guest timebase's low word, refreshed every
+// millisecond for every guest thread, so the spin gives up within about a millisecond
+// whatever the console's unit. DAI_KTHREAD_CLOCK=0 leaves it 0 as before.
+std::mutex g_kthreads_mutex;
+std::vector<uint32_t> g_kthreads;
+
+void NoteKThreadForClock(uint8_t* base, uint32_t kthread) {
+  static const bool enabled = [] {
+    const char* v = std::getenv("DAI_KTHREAD_CLOCK");
+    return !v || std::atoi(v) != 0;
+  }();
+  if (!enabled) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_kthreads_mutex);
+  if (std::find(g_kthreads.begin(), g_kthreads.end(), kthread) == g_kthreads.end()) {
+    g_kthreads.push_back(kthread);
+  }
+  static bool started = false;
+  if (started) {
+    return;
+  }
+  started = true;
+  XELOGI("guest threads: KTHREAD +0x58 runs as a clock (DAI_KTHREAD_CLOCK)");
+  std::thread([base] {
+    std::vector<uint32_t> kthreads;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      {
+        std::lock_guard<std::mutex> lock(g_kthreads_mutex);
+        kthreads = g_kthreads;
+      }
+      const uint32_t now = uint32_t(GuestTimebase());
+      for (uint32_t kthread : kthreads) {
+        StoreBe32(base, kthread + 0x58, now);
+      }
+    }
+  }).detach();
+}
+
 // Fills a thread's block - PCR, KTHREAD, TLS - as the console's kernel would have.
 // Offsets are Xenia's X_KPCR / X_KTHREAD (kernel/xthread.h); only the fields the
 // title has been seen to read, plus what names the thread, are set.
@@ -200,6 +248,7 @@ void FillThreadBlock(uint8_t* base, uint32_t block, uint32_t stack_top, uint32_t
   base[kthread + 0x073] = 1;
   StoreBe32(base, kthread + 0x14C, thread_id);
   StoreBe32(base, kthread + 0x150, start_address);
+  NoteKThreadForClock(base, kthread);
   // TLS: the static block the executable's .tls section initialises, then the
   // KeTlsAlloc slots, zero. The copy comes from the loaded image.
   if (g_tls_raw_data_address && g_tls_raw_data_size) {
