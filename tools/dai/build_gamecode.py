@@ -117,7 +117,12 @@ def stale(src, obj):
     if not obj.is_file():
         return True
     built = obj.stat().st_mtime
-    return any(p.stat().st_mtime > built for p in (src, HOOKS))
+    # The module's ppc_config.h and ppc_context.h too: a recompile with other options
+    # rewrites them, and objects built against another PPCContext shape must not be
+    # linked with new ones (2026-12-17: half of v4 was v3's objects).
+    headers = [src.parent / name for name in ("ppc_config.h", "ppc_context.h")]
+    return any(p.stat().st_mtime > built
+               for p in [src, HOOKS] + [h for h in headers if h.is_file()])
 
 
 def import_names():
