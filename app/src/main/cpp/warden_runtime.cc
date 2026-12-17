@@ -40,6 +40,7 @@ void RequestCheat(const std::string& name, const std::string& value);
 #include "warden_thermal.h"
 #include "warden_vulkan_loader.h"
 #include "xenia/base/clock.h"
+#include "warden_cpu_report.h"
 #include "xenia/base/logging.h"
 #include "xenia/ui/vulkan/vulkan_device.h"
 #include "xenia/ui/vulkan/vulkan_instance.h"
@@ -271,6 +272,7 @@ bool Runtime::Startup(const std::string& data_dir) {
   xe::InitializeLogging("warden");
   XELOGI("Dragon Age Origins Recomp Android Duo: native runtime starting, data dir {}", data_dir);
   debug_mode::LogHeader(data_dir_);
+  StartCpuReport();  // the busiest threads every 10 s (performance)
 
   // The Xenon's timebase runs at 50 MHz. Xenia's Emulator sets that (emulator.cc); the
   // runtime never did, so the guest clock ran at the host counter's rate - 1 GHz
