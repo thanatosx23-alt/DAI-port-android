@@ -85,6 +85,7 @@ CP_C = "xenia/gpu/command_processor.cc"
 VGS_H = "xenia/gpu/vulkan/vulkan_graphics_system.h"
 VGS_C = "xenia/gpu/vulkan/vulkan_graphics_system.cc"
 PM4_H = "xenia/gpu/pm4_command_processor_implement.h"
+CP_H_DAI = "xenia/gpu/command_processor.h"
 VRTC_C = "xenia/gpu/vulkan/vulkan_render_target_cache.cc"
 RTC_C = "xenia/gpu/render_target_cache.cc"
 VRTC_H = "xenia/gpu/vulkan/vulkan_render_target_cache.h"
@@ -7056,6 +7057,7 @@ EDITS = [
      "  void DaiReadbackPoll(bool wait);\n"
      "  // A small resolve's readback, deferred the same way (DAI_READBACK_SMALL_DEFER).\n"
      "  bool DaiReadbackResolve(uint32_t address, uint32_t length);\n"
+     "  void DaiBeforeCpuVisibleWrite() override;\n"
      "  void PrepareForWait() override;\n"),
     (VCP_C, "DAI: deferred memexport readback",
      "void VulkanCommandProcessor::PollCompletedSubmission() {\n",
@@ -7091,6 +7093,7 @@ EDITS = [
      "std::vector<DaiRbEntry> dai_rb_entries;\n"
      "uint32_t dai_rb_current = 0;\n"
      "uint64_t dai_rb_resolves = 0, dai_rb_resolves_applied = 0;\n"
+     "uint32_t dai_rb_resolves_pending = 0;\n"
      "uint64_t dai_rb_deferred = 0, dai_rb_applied = 0, dai_rb_waits = 0,\n"
      "         dai_rb_fallbacks = 0;\n"
      "bool DaiRbEnabled() {\n"
@@ -7250,11 +7253,22 @@ EDITS = [
      "                          VK_ACCESS_HOST_READ_BIT);\n"
      "  SubmitBarriers(true);\n"
      "  entry.submission = GetCurrentSubmission();\n"
+     "  ++dai_rb_resolves_pending;\n"
      "  if (++dai_rb_resolves <= 16 || (dai_rb_resolves % 5000) == 0) {\n"
      "    XELOGI(\"DAI deferred resolve readback #{}: {:08X}+{:X}\", dai_rb_resolves, address,\n"
      "           length);\n"
      "  }\n"
      "  return true;\n"
+     "}\n"
+     "\n"
+     "// The command processor is about to write memory the CPU polls (a fence, a call\n"
+     "// label): a small resolve's data, still on its way, lands first - the game reads\n"
+     "// it once it sees the write (deferred without this, a Hinterlands load hung on a\n"
+     "// label the CPU never set). One wait per such write while a resolve is pending.\n"
+     "void VulkanCommandProcessor::DaiBeforeCpuVisibleWrite() {\n"
+     "  if (dai_rb_resolves_pending) {\n"
+     "    DaiReadbackPoll(true);\n"
+     "  }\n"
      "}\n"
      "\n"
      "void VulkanCommandProcessor::DaiReadbackPoll(bool wait) {\n"
@@ -7297,6 +7311,7 @@ EDITS = [
      "        std::memcpy(memory_->TranslatePhysical(entry.ranges[0].base_address_dwords << 2),\n"
      "                    c.mapped + entry.offset, entry.ranges[0].size_bytes);\n"
      "        ++dai_rb_resolves_applied;\n"
+     "        --dai_rb_resolves_pending;\n"
      "        if (--c.entries == 0) {\n"
      "          c.used = 0;\n"
      "        }\n"
@@ -7342,6 +7357,28 @@ EDITS = [
      "}\n"
      "\n"
      "void VulkanCommandProcessor::PollCompletedSubmission() {\n"),
+    (CP_H_DAI, "DAI: a hook before the command processor writes CPU-visible memory",
+     "  virtual void PrepareForWait();\n",
+     "  virtual void PrepareForWait();\n"
+     "  // DAI (Phase 3): before a packet writes memory the CPU polls (warden: deferred\n"
+     "  // small resolve readbacks land first).\n"
+     "  virtual void DaiBeforeCpuVisibleWrite() {}\n"),
+    (PM4_H, "DAI: deferred readbacks land before MEM_WRITE",
+     "  uint32_t write_addr = reader_.ReadAndSwap<uint32_t>();\n",
+     "  uint32_t write_addr = reader_.ReadAndSwap<uint32_t>();\n"
+     "  DaiBeforeCpuVisibleWrite();  // DAI (Phase 3)\n"),
+    (PM4_H, "DAI: deferred readbacks land before EVENT_WRITE_SHD",
+     "  xe::store(write_destination, data_value);\n",
+     "  DaiBeforeCpuVisibleWrite();  // DAI (Phase 3)\n"
+     "  xe::store(write_destination, data_value);\n"),
+    (PM4_H, "DAI: deferred readbacks land before COND_WRITE",
+     "      xe::store(memory_->TranslatePhysical(write_reg_addr), write_data);\n",
+     "      DaiBeforeCpuVisibleWrite();  // DAI (Phase 3)\n"
+     "      xe::store(memory_->TranslatePhysical(write_reg_addr), write_data);\n"),
+    (PM4_H, "DAI: deferred readbacks land before REG_TO_MEM",
+     "  xe::store(memory_->TranslatePhysical(mem_addr), reg_val);\n",
+     "  DaiBeforeCpuVisibleWrite();  // DAI (Phase 3)\n"
+     "  xe::store(memory_->TranslatePhysical(mem_addr), reg_val);\n"),
     (VCP_C, "DAI: deferred memexport readbacks applied before each draw",
      "  // Two iterations because a submission (even the current one - in which case\n",
      "  // DAI (Phase 3): deferred memexport readbacks of completed submissions reach guest\n"
