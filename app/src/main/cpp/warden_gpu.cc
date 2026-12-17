@@ -955,14 +955,17 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // The environment wins for the last two (0 turns either off).
     xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
     setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
+    // ...one frame late, without draining the GPU for each (DAI_READBACK_SMALL_FAST=0
+    // waits for every one again, as before 2026-12-17).
+    setenv("DAI_READBACK_SMALL_FAST", "1", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
     // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
     // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
     setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
-           "3D lookup red/blue swap ({})", getenv("DAO_HACK_READBACK_SMALL"),
-           getenv("DAO_HACK_3D_SWAP_RB"));
+           "delayed {}, 3D lookup red/blue swap ({})", getenv("DAO_HACK_READBACK_SMALL"),
+           getenv("DAI_READBACK_SMALL_FAST"), getenv("DAO_HACK_3D_SWAP_RB"));
   }
   auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
   // with_presentation: a presenter for the window. The command processor starts its
