@@ -183,14 +183,16 @@ void StoreBe32(uint8_t* base, uint32_t address, uint32_t value) {
 // an idle worker never blocked: one big core spinning for good (simpleperf on the Fold,
 // 2026-12-17). A thread keeps it at the guest timebase's low word, refreshed every
 // millisecond for every guest thread, so the spin gives up within about a millisecond
-// whatever the console's unit. DAI_KTHREAD_CLOCK=0 leaves it 0 as before.
+// whatever the console's unit. Test only (DAI_KTHREAD_CLOCK=1): with it DA3.Splash
+// hung at the EA logo (a Splash thread, 88DDFB40, spinning; 2026-12-17), so the unit
+// or the field's meaning is still wrong.
 std::mutex g_kthreads_mutex;
 std::vector<uint32_t> g_kthreads;
 
 void NoteKThreadForClock(uint8_t* base, uint32_t kthread) {
   static const bool enabled = [] {
     const char* v = std::getenv("DAI_KTHREAD_CLOCK");
-    return !v || std::atoi(v) != 0;
+    return v && std::atoi(v) != 0;  // off by default: on, DA3.Splash hung at the EA logo
   }();
   if (!enabled) {
     return;
