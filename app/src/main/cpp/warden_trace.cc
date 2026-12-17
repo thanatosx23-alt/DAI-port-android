@@ -299,6 +299,17 @@ bool TraceOn() {
   return on;
 }
 
+// The game's code reads this in every function's prologue (hooks.h) and calls
+// warden_guest_trace only when it is set, so with the trace off an entry costs a load and
+// a branch, not a call and a thread-local lookup. Set by StartGuestTraceSwitch, at
+// startup before any guest code runs; a game library built with the older hooks.h calls
+// warden_guest_trace every time, which still returns at once when the trace is off.
+extern "C" __attribute__((visibility("default"))) unsigned char warden_guest_trace_on = 0;
+
+namespace warden {
+void StartGuestTraceSwitch() { warden_guest_trace_on = TraceOn() ? 1 : 0; }
+}  // namespace warden
+
 extern "C" void warden_guest_trace(const char* function) {
   if (!TraceOn()) {
     return;
