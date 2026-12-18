@@ -296,19 +296,12 @@ void Feedback(const VkPastPresentationTimingGOOGLE& timing) {
   g_vsync = actual;
   if (g_last_actual && actual > g_last_actual) {
     stats.panel.push_back(actual - g_last_actual);
-    // Counted in Android's own refresh, not the measured one: at a low frame rate the
-    // measured figure fed itself - frames five refreshes apart read as one refresh of 41.7
-    // ms, and the pacer then held finished frames for a 24 Hz grid (DAI Hinterlands,
-    // report 0119). A period more than 5% off Android's figure is not taken either.
-    const int64_t base = g_refresh ? g_refresh : r;
-    const int64_t refreshes = (actual - g_last_actual + base / 2) / base;
+    const int64_t refreshes = (actual - g_last_actual + r / 2) / r;
     if (refreshes >= 1 && refreshes <= 8) {
+      g_period_sum += actual - g_last_actual;
+      g_period_refreshes += refreshes;
       const int64_t period = (actual - g_last_actual) / refreshes;
-      if (!g_refresh || std::abs(period - g_refresh) * 20 <= g_refresh) {
-        g_period_sum += actual - g_last_actual;
-        g_period_refreshes += refreshes;
-        g_measured = g_measured ? g_measured + (period - g_measured) / 64 : period;
-      }
+      g_measured = g_measured ? g_measured + (period - g_measured) / 64 : period;
     }
   }
   g_last_actual = actual;
