@@ -98,6 +98,7 @@ VTC_C = "xenia/gpu/vulkan/vulkan_texture_cache.cc"
 VPC_C = "xenia/gpu/vulkan/vulkan_pipeline_cache.cc"
 LOGGING_C = "xenia/base/logging.cc"
 DFT_H = "xenia/gpu/d3d12/dao_frame_trace.h"
+SM_C = "xenia/gpu/shared_memory.cc"
 SST_C = "xenia/gpu/spirv_shader_translator.cc"
 VPP_C = "xenia/gpu/vulkan/vulkan_primitive_processor.cc"
 SST_H = "xenia/gpu/spirv_shader_translator.h"
@@ -7676,6 +7677,65 @@ EDITS = [
      "  dai_swap_format_ = host_formats_[uint32_t(key.format)].format_unsigned.format;\n"
      "  return texture_view;\n"
      "}\n"),
+    # Stripes (Phase 3, 2026-12-18): on a striped first load the light-tile buffer at
+    # 0C279000 is re-uploaded ~12x as often as after a reload, with unchanged bytes and
+    # no write-watch faults in it. These say who marks DAO_LOG_UPLOADS ranges
+    # (files/probe.txt) out of date or GPU-written: wide CPU invalidations, resolves
+    # and memexports (with the shaders).
+    (SM_C, "stripes: the frame trace header",
+     "#include \"xenia/gpu/shared_memory.h\"\n",
+     "#include \"xenia/gpu/shared_memory.h\"\n"
+     "#include \"xenia/gpu/d3d12/dao_frame_trace.h\"\n"),
+    (SM_C, "stripes: log GPU writes into logged ranges",
+     "  // Trigger modification callbacks so, for instance, resolved data is loaded to\n"
+     "  // the texture.\n",
+     "  // DAO/Warden (stripes): GPU writes (resolves, memexports) into the logged ranges.\n"
+     "  static uint32_t dai_gpu_writes_logged = 0;\n"
+     "  if (dai_gpu_writes_logged < 20000 && dao_trace::UploadLogged(start, length)) {\n"
+     "    ++dai_gpu_writes_logged;\n"
+     "    XELOGI(\"FT gpu write @{:08X}+{:X}\", start, length);\n"
+     "  }\n"
+     "  // Trigger modification callbacks so, for instance, resolved data is loaded to\n"
+     "  // the texture.\n"),
+    (SM_C, "stripes: log CPU invalidations of logged ranges",
+     "  FireWatches(page_first, page_last, false);\n"
+     "\n"
+     "  return std::make_pair(page_first << page_size_log2_,\n",
+     "  // DAO/Warden (stripes): CPU invalidations reaching the logged ranges, with the\n"
+     "  // address that caused them (a wide one reaches up to 256 KB around it).\n"
+     "  static uint32_t dai_invalidations_logged = 0;\n"
+     "  if (dai_invalidations_logged < 20000 &&\n"
+     "      dao_trace::UploadLogged(page_first << page_size_log2_,\n"
+     "                              (page_last - page_first + 1) << page_size_log2_)) {\n"
+     "    ++dai_invalidations_logged;\n"
+     "    XELOGI(\"FT cpu invalidation @{:08X}+{:X} ({}) -> pages {:08X}..{:08X}\",\n"
+     "           physical_address_start, length, exact_range ? \"exact\" : \"wide\",\n"
+     "           page_first << page_size_log2_,\n"
+     "           ((page_last + 1) << page_size_log2_) - 1);\n"
+     "  }\n"
+     "  FireWatches(page_first, page_last, false);\n"
+     "\n"
+     "  return std::make_pair(page_first << page_size_log2_,\n"),
+    (VCP_C, "stripes: memexports into logged ranges, with the shaders",
+     "  for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {\n"
+     "    shared_memory_->RangeWrittenByGpu(memexport_range.base_address_dwords << 2,\n"
+     "                                      memexport_range.size_bytes);\n"
+     "  }\n",
+     "  for (const draw_util::MemExportRange& memexport_range : memexport_ranges_) {\n"
+     "    // DAO/Warden (stripes): which shaders memexport into the logged ranges.\n"
+     "    static uint32_t dai_memexports_logged = 0;\n"
+     "    if (dai_memexports_logged < 20000 &&\n"
+     "        dao_trace::UploadLogged(memexport_range.base_address_dwords << 2,\n"
+     "                                memexport_range.size_bytes)) {\n"
+     "      ++dai_memexports_logged;\n"
+     "      XELOGI(\"FT memexport @{:08X}+{:X} by VS {:016X} PS {:016X}\",\n"
+     "             memexport_range.base_address_dwords << 2, memexport_range.size_bytes,\n"
+     "             vertex_shader->ucode_data_hash(),\n"
+     "             pixel_shader ? pixel_shader->ucode_data_hash() : uint64_t(0));\n"
+     "    }\n"
+     "    shared_memory_->RangeWrittenByGpu(memexport_range.base_address_dwords << 2,\n"
+     "                                      memexport_range.size_bytes);\n"
+     "  }\n"),
 ]
 
 
