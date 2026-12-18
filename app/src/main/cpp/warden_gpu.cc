@@ -959,7 +959,10 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // it (DAI_READBACK_SMALL_DEFER=0 waits for every one again). Not Xenia's delayed
     // mode (DAI_READBACK_SMALL_FAST=1): with it a Hinterlands load hung on a call
     // label the CPU sets only once it has seen the data (2026-12-17).
-    setenv("DAI_READBACK_SMALL_DEFER", "1", 0);
+    // Off by default: deferred, the game crashed entering the Hinterlands (guest
+    // null/misaligned pointer on the boot thread, 2026-12-18) - it reads some of
+    // these results before a fence write we could hook.
+    setenv("DAI_READBACK_SMALL_DEFER", "0", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
     // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
