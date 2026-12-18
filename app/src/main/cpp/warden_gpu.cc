@@ -620,11 +620,13 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
   // after this swap - shaders, render targets, textures, the resolves and the swap -
   // under the "FT" prefix. Bring-up only; ten seconds in, once the title is past
   // its first screens.
+  // Only when asked for: Inquisition's default trace at swap 600 fell on its menus or
+  // a load and left black 32-pixel columns over the 3D scene for the whole session
+  // (the Hinterlands' "stripes", 2026-12-18); traced 2 minutes into play it did not.
   if (!getenv("DAO_GPU_FRAME_TRACE")) {
-    // The swap to trace: files/trace-swap holds a number, else 600 (about 10 s).
     // files/trace-swap: a swap number, or "busy" for the first frame after one with
     // 60 or more draws (the first frame of a fuller scene, wherever it falls).
-    std::string swap = "600";
+    std::string swap = warden::game::IsInquisition() ? "" : "600";
     if (FILE* file = fopen((capture_dir + "/trace-swap").c_str(), "r")) {
       char word[16] = {};
       if (fscanf(file, "%15s", word) == 1 && word[0]) {
@@ -632,7 +634,9 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
       }
       fclose(file);
     }
-    setenv("DAO_GPU_FRAME_TRACE", swap.c_str(), 0);
+    if (!swap.empty()) {
+      setenv("DAO_GPU_FRAME_TRACE", swap.c_str(), 0);
+    }
   }
   // files/probe.txt's ranges are also the ranges whose GPU uploads are always logged
   // ("FT upload" lines, see UploadLogged in dao_frame_trace.h).
