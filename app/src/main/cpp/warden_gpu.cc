@@ -967,6 +967,12 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // null/misaligned pointer on the boot thread, 2026-12-18) - it reads some of
     // these results before a fence write we could hook.
     setenv("DAI_READBACK_SMALL_DEFER", "0", 0);
+    // The 0x37000-byte light-tile resolve (1280x704) is read back as well: after some
+    // first loads the CPU rewrites constants in its 256 KB block every frame, its
+    // pages were re-uploaded from stale guest memory, and every other 32-px column
+    // of lighting went black (the Hinterlands stripes, 2026-12-18; a reload cleared
+    // them). DAO_HACK_READBACK_LENGTHS= (empty) turns it off.
+    setenv("DAO_HACK_READBACK_LENGTHS", "37000", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
     // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
