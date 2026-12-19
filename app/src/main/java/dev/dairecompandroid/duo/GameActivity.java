@@ -1009,13 +1009,13 @@ public final class GameActivity extends Activity {
             state.buildValue = "not yet";
             state.buildDetail = "Makes the game's code from your files, once. First "
                     + (!extracted && !usableUpdate
-                            ? "the disc image and disc 2 (or Title Update 7)"
-                            : !extracted ? "the disc image" : "disc 2 (or Title Update 7)")
+                            ? "the disc image and Title Update 7"
+                            : !extracted ? "the disc image" : "Title Update 7")
                     + "; add Title Update 7 too if you have it, before building.";
         } else if (filesBusy) {
             state.buildValue = "not yet";
             state.buildDetail = "Once " + (extracting ? "the disc image is extracted"
-                    : "disc 2 is installed") + ". Add Title Update 7 too if you have it,"
+                    : "the title update is in") + ". Add Title Update 7 too if you have it,"
                     + " before building.";
         } else if (codeFailed) {
             state.buildValue = "failed";
@@ -1060,7 +1060,7 @@ public final class GameActivity extends Activity {
             state.status = "Building the game's code";
         } else if (extracting) {
             state.launchDetail = "Once the disc image is extracted"
-                    + (!usableUpdate ? " and disc 2 (or Title Update 7) chosen" : "")
+                    + (!usableUpdate ? " and Title Update 7 chosen" : "")
                     + ", and the game's code built.";
             state.status = state.imageValue;
         } else if (extracted && usableUpdate) {
@@ -1069,8 +1069,8 @@ public final class GameActivity extends Activity {
             state.status = codeFailed ? "Building failed" : "Ready to build";
         } else {
             state.launchDetail = "Choose " + (!extracted && !usableUpdate
-                    ? "the disc image and disc 2 (or Title Update 7)"
-                    : !extracted ? "the disc image" : "disc 2 (or Title Update 7)")
+                    ? "the disc image and Title Update 7"
+                    : !extracted ? "the disc image" : "Title Update 7")
                     + " first, then Build.";
             state.status = "Setting up";
         }

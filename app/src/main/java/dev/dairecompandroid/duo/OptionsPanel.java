@@ -375,7 +375,7 @@ final class OptionsPanel {
             }
         }
         launchRule = rule;
-        names[LAUNCH_ROW].setText("Launch Dragon Age");
+        names[LAUNCH_ROW].setText("Launch Dragon Age II");
         names[RELEASES_ROW].setText("See releases on GitHub");
         names[BUILD_ROW].setText("Build");
         names[IMAGE_ROW].setText("Disc image (.iso)");
@@ -744,6 +744,8 @@ final class OptionsPanel {
         return tabOfRow(row) != tab
                 || (row < FIRST_OPTION && !preLaunch)
                 || groupClosed(row)
+                // DA2 Mobile: no Ultimate Edition disc 2 (an Origins row; Gavin, 2026-12-19).
+                || row == ULTIMATE_ROW
                 || (row == APP_UPDATE_ROW && (!preLaunch || launch.appUpdateName.isEmpty()))
                 || (row == RELEASES_ROW && (!preLaunch || BuildConfig.SOURCE_URL.isEmpty()))
                 || (row == photoRow && preLaunch)
@@ -1211,7 +1213,7 @@ final class OptionsPanel {
         rows[IMAGE_ROW].setVisibility(visibility);
         rows[UPDATE_ROW].setVisibility(visibility);
         rows[LOSSLESS_ROW].setVisibility(visibility);
-        rows[ULTIMATE_ROW].setVisibility(visibility);
+        rows[ULTIMATE_ROW].setVisibility(View.GONE);
         rows[RESTORE_ROW].setVisibility(visibility);
         rows[MODS_ROW].setVisibility(visibility);
         launchRule.setVisibility(visibility);
