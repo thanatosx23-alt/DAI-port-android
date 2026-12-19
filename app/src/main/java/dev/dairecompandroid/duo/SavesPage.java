@@ -49,7 +49,7 @@ final class SavesPage {
     static final int REQUEST_SAVE_ZIP = 43;
 
     private static final String TAG = "Warden";
-    private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Origins";
+    private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Inquisition";
     private static final Pattern SLOT = Pattern.compile("^(0x[0-9a-fA-F]+)_(\\d+)_([ua])!(\\d+)$");
     private static final byte[] SAVE_MAGIC = "GFF V4.0X360SAVE".getBytes(StandardCharsets.US_ASCII);
     private static final long MAX_IMPORT = 2L << 30;
@@ -176,7 +176,7 @@ final class SavesPage {
             boolean ok = write(saves, name);
             ui.post(() -> {
                 working.dismiss();
-                message(ok ? "Saved to Downloads/Dragon Age Origins:\n\n" + name
+                message(ok ? "Saved to Downloads/Dragon Age Inquisition:\n\n" + name
                                 + "\n\n" + (saves.size() == 1 ? "1 save." : saves.size() + " saves.")
                                 + " Import it on another device with this page."
                         : "The export could not be written (is the storage full?).", this::show);

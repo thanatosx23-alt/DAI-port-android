@@ -68,6 +68,75 @@ final class GameData {
     private static final int STFS_TITLE_ID = 0x360;
     private static final int STFS_HEADER = STFS_TITLE_ID + 4;
 
+    /**
+     * Inquisition (docs/DAI-PLAN.md, Phase 3), while developing: its play disc's files
+     * (default.xex, the three DLLs, Data/) copied from a computer into {@link #destination},
+     * its four install packages beside them in {@code content/00000002/}, and its game code
+     * (tools/dai/build_gamecode.py) in {@code gamecode/libdaigame.so}, all under the app's
+     * shared folder (Android/data/&lt;package&gt;/files), which a computer reaches over USB.
+     *
+     * @return true when the copied files are an Inquisition game folder: the launcher
+     *     then starts it as it is, without the Origins disc, title update or Build steps
+     */
+    static boolean isInquisition(Context context) {
+        File dir = destination(context);
+        return new File(dir, "default.xex").isFile() && new File(dir, "DA3.Main.xex").isFile();
+    }
+
+    /** Where the runtime loads Inquisition's game code from (warden_game_library.cc). */
+    static File inquisitionCode(Context context) {
+        return new File(context.getFilesDir(), "gamecode/libdaigame.so");
+    }
+
+    /**
+     * Readies a copied Inquisition folder: the game code copied in from the shared
+     * folder (a library cannot be loaded from there) when it is new or changed, and the
+     * extraction's stamp written, since the files were copied rather than extracted.
+     *
+     * @return what was done, a line for the report; empty when there was nothing to do
+     */
+    static String prepareInquisition(Context context) {
+        if (!isInquisition(context)) {
+            return "";
+        }
+        StringBuilder done = new StringBuilder();
+        File stamp = new File(destination(context), "extraction-complete.txt");
+        if (!stamp.isFile()) {
+            try (OutputStream out = new FileOutputStream(stamp)) {
+                out.write("copied from a computer (Inquisition)\n".getBytes(StandardCharsets.UTF_8));
+                done.append("  game folder marked as complete\n");
+            } catch (IOException e) {
+                Log.e(TAG, "could not mark the copied game folder", e);
+            }
+        }
+        File source = new File(context.getExternalFilesDir(null), "gamecode/libdaigame.so");
+        File target = inquisitionCode(context);
+        if (source.isFile() && (source.length() != target.length()
+                || source.lastModified() > target.lastModified())) {
+            File partial = new File(target.getPath() + ".part");
+            target.getParentFile().mkdirs();
+            try (InputStream in = new FileInputStream(source);
+                    OutputStream out = new FileOutputStream(partial)) {
+                byte[] buffer = new byte[1 << 20];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                }
+            } catch (IOException e) {
+                Log.e(TAG, "could not copy the game code in", e);
+                partial.delete();
+                return done + "  the game code could not be copied in: " + e.getMessage() + "\n";
+            }
+            target.delete();
+            if (partial.renameTo(target)) {
+                target.setReadOnly();
+                done.append(String.format(java.util.Locale.ROOT,
+                        "  game code copied in (%.1f MB)\n", target.length() / 1e6));
+            }
+        }
+        return done.toString();
+    }
+
     /** Where the extraction lands: app-scoped, on the big volume, needs no permission. */
     static File destination(Context context) {
         return new File(context.getExternalFilesDir(null), "gamedata");

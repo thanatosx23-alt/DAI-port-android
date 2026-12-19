@@ -22,6 +22,7 @@
 // presenter to the window once this starts.
 
 #include "warden_gpu.h"
+#include "warden_game_library.h"
 
 #include <android/data_space.h>
 #include <android/native_window.h>
@@ -619,11 +620,13 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
   // after this swap - shaders, render targets, textures, the resolves and the swap -
   // under the "FT" prefix. Bring-up only; ten seconds in, once the title is past
   // its first screens.
+  // Only when asked for: Inquisition's default trace at swap 600 fell on its menus or
+  // a load and left black 32-pixel columns over the 3D scene for the whole session
+  // (the Hinterlands' "stripes", 2026-12-18); traced 2 minutes into play it did not.
   if (!getenv("DAO_GPU_FRAME_TRACE")) {
-    // The swap to trace: files/trace-swap holds a number, else 600 (about 10 s).
     // files/trace-swap: a swap number, or "busy" for the first frame after one with
     // 60 or more draws (the first frame of a fuller scene, wherever it falls).
-    std::string swap = "600";
+    std::string swap = warden::game::IsInquisition() ? "" : "600";
     if (FILE* file = fopen((capture_dir + "/trace-swap").c_str(), "r")) {
       char word[16] = {};
       if (fscanf(file, "%15s", word) == 1 && word[0]) {
@@ -631,7 +634,9 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
       }
       fclose(file);
     }
-    setenv("DAO_GPU_FRAME_TRACE", swap.c_str(), 0);
+    if (!swap.empty()) {
+      setenv("DAO_GPU_FRAME_TRACE", swap.c_str(), 0);
+    }
   }
   // files/probe.txt's ranges are also the ranges whose GPU uploads are always logged
   // ("FT upload" lines, see UploadLogged in dao_frame_trace.h).
@@ -752,6 +757,29 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     if (fscanf(file, "%15s", word) == 1 && strcmp(word, "fast") == 0) {
       setenv("DAO_HACK_NO_MUL_ZERO", "ieee", 0);
       XELOGI("GPU: shader math fast - IEEE multiplication (files/shader-math)");
+    }
+    fclose(file);
+  }
+  // DAI (Phase 3): files/env-overrides - NAME=VALUE lines set before everything else
+  // (they win over the defaults below), for one-run tests without a new build, such
+  // as DAO_HACK_3D_SWAP_RB=0.
+  if (FILE* file = fopen((capture_dir + "/env-overrides").c_str(), "r")) {
+    char line[256];
+    while (fgets(line, sizeof(line), file)) {
+      std::string text(line);
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r' ||
+                               text.back() == ' ')) {
+        text.pop_back();
+      }
+      const size_t equals = text.find('=');
+      if (text.empty() || text[0] == '#' || equals == std::string::npos ||
+          equals == 0) {
+        continue;
+      }
+      const std::string name = text.substr(0, equals);
+      const std::string value = text.substr(equals + 1);
+      setenv(name.c_str(), value.c_str(), 1);
+      XELOGW("GPU: files/env-overrides sets {}={}", name, value);
     }
     fclose(file);
   }
@@ -915,6 +943,50 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
         cvars::vulkan_sparse_shared_memory = false;
       }
     }
+  }
+  if (warden::game::IsInquisition()) {
+    // Inquisition (docs/DAI-PLAN.md, Phase 3), as the desktop host runs it
+    // (tools/dai/host/dai_host_gpu.cc):
+    //   - memexported data reaches guest memory: DA3.Main starts some jobs from the
+    //     GPU (a draw memexports into the job's start word, which the CPU polls - the
+    //     host's 135 s stall without it);
+    //   - small resolves are read back: the CPU sets the exposure from an 8x8 luminance
+    //     resolve, and without it 3D scenes are 20-50x too dark (run 39);
+    //   - NOT the host's red/blue swap of the colour-grading 3D lookups (run 40 on the
+    //     PC's lavapipe): on the Fold's Adreno it swaps them a second time - skin, fire
+    //     and the temple came out blue (runs 14-16), right with it off (run 17).
+    //     DAO_HACK_3D_SWAP_RB=1 (files/env-overrides) brings it back.
+    // The environment wins for the last two (0 turns either off).
+    xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
+    setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
+    // ...each applied when its submission completes, without draining the GPU for
+    // it (DAI_READBACK_SMALL_DEFER=0 waits for every one again). Not Xenia's delayed
+    // mode (DAI_READBACK_SMALL_FAST=1): with it a Hinterlands load hung on a call
+    // label the CPU sets only once it has seen the data (2026-12-17).
+    // Off by default: deferred, the game crashed entering the Hinterlands (guest
+    // null/misaligned pointer on the boot thread, 2026-12-18) - it reads some of
+    // these results before a fence write we could hook.
+    setenv("DAI_READBACK_SMALL_DEFER", "0", 0);
+    // Resolves of 0x4000 bytes are read back as well: after some first loads the CPU
+    // rewrites data every frame in the 256 KB blocks around them, their pages were
+    // re-uploaded from guest memory that never got the resolved data, and every other
+    // 32-px column of lighting went black (the Hinterlands stripes, 2026-12-18/19;
+    // a reload cleared them). Found by bisecting resolve lengths with a fresh first
+    // load of one save each step; 0x37000 alone did not help. Only the one with dest
+    // pitch 00160040 - 64x22, the 40x22 grid of 32-px light tiles at 1280x704 - since
+    // the other 0x4000 resolves (a 64x64 chain several times a frame) cost ~30% of
+    // the frame rate. DAO_HACK_READBACK_LENGTHS=4000 reads back all of them,
+    // DAO_HACK_READBACK_LENGTHS= (empty) none.
+    setenv("DAO_HACK_READBACK_LENGTHS", "4000:160040", 0);
+    setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
+    // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
+    // with it the Inquisitor's face, which the game bakes on the GPU, came out as
+    // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
+    setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
+    XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
+           "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
+           getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
+           getenv("DAO_HACK_READBACK_LENGTHS"), getenv("DAO_HACK_3D_SWAP_RB"));
   }
   auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
   // with_presentation: a presenter for the window. The command processor starts its

@@ -118,8 +118,8 @@ public final class GameActivity extends Activity {
         // a frame to look at instead; until then, reading it off the handheld's screen
         // beats reading logcat on another machine.
         report = new TextView(this);
-        report.setTextColor(0xFFC9A227);
-        report.setBackgroundColor(0xC014110F);
+        report.setTextColor(0xFF4FD08A);
+        report.setBackgroundColor(0xC00C161D);
         report.setTextSize(11f);
         report.setPadding(24, 24, 24, 24);
         report.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -317,7 +317,10 @@ public final class GameActivity extends Activity {
      * the data is being extracted or asked for, the report is what shows that.
      */
     private void bootWhenReady() {
-        if (!bootWanted || guestBooted || bootPending) {
+        if (!bootWanted || guestBooted || bootPending || inquisitionPreparing) {
+            return;
+        }
+        if (GameData.isInquisition(this) && !GameData.inquisitionCode(this).isFile()) {
             return;
         }
         String gameData = GameData.destination(this).getAbsolutePath();
@@ -605,7 +608,7 @@ public final class GameActivity extends Activity {
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Quit Dragon Age: Origins?")
+                .setTitle("Quit Dragon Age: Inquisition?")
                 .setMessage("Progress since the last save will be lost.")
                 .setPositiveButton("Quit", (dialog, which) -> {
                     NativeBridge.requestQuit("the player quit (Back)");
@@ -1030,8 +1033,27 @@ public final class GameActivity extends Activity {
                     + ". Keep the device charging.";
         }
         state.ready = extracted && usableUpdate && codeReady;
+        if (GameData.isInquisition(this)) {
+            // Phase 3: copied from a computer - ready once the game code is in.
+            boolean code = GameData.inquisitionCode(this).isFile();
+            state.canBuild = false;
+            state.imageValue = "Copied";
+            state.imageDetail = "Dragon Age: Inquisition's files, copied into the app's folder"
+                    + " from a computer.";
+            state.updateValue = "Not needed";
+            state.updateDetail = "Inquisition needs no title update.";
+            state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
+            state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
+                    : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"
+                    + " files/gamecode/, then open the app again.";
+            state.ready = extracted && code && !inquisitionPreparing;
+            state.launchDetail = state.ready ? "Starts Dragon Age: Inquisition."
+                    : "Once the game's code is in (Build, below).";
+            state.status = state.ready ? "Ready" : "Setting up";
+            return state;
+        }
         if (state.ready) {
-            state.launchDetail = "Starts Dragon Age: Origins with the settings on the other tabs.";
+            state.launchDetail = "Starts Dragon Age: Inquisition with the settings on the other tabs.";
             state.status = "Ready";
         } else if (codeRunning || codeStarting) {
             state.launchDetail = "Once the game's code is made (Build, below).";
@@ -1236,7 +1258,7 @@ public final class GameActivity extends Activity {
         if (exit.startsWith("error:")) {
             ending = true;
             new android.app.AlertDialog.Builder(this)
-                    .setTitle("Dragon Age: Origins has to close")
+                    .setTitle("Dragon Age: Inquisition has to close")
                     .setMessage(exit.substring("error:".length()))
                     .setCancelable(false)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> endProcess())
@@ -1296,7 +1318,7 @@ public final class GameActivity extends Activity {
             handler.post(() -> {
                 working.dismiss();
                 String text = name != null
-                        ? "The report is in Downloads/Dragon Age Origins:\n\n" + name
+                        ? "The report is in Downloads/Dragon Age Inquisition:\n\n" + name
                                 + "\n\nSend it with a description of what happened - from a"
                                 + " file manager or a messenger. The game ends now."
                                 + (saved == 1 ? "" : saved == 0
@@ -1358,7 +1380,36 @@ public final class GameActivity extends Activity {
      *       picker if app storage does not already have one.</li>
      * </ol>
      */
+    /** Inquisition's copied folder is being readied (GameData.prepareInquisition). */
+    private volatile boolean inquisitionPreparing;
+
     private void setUpGameData() {
+        if (GameData.isInquisition(this)) {
+            // Phase 3 (docs/DAI-PLAN.md): Inquisition's files copied from a computer -
+            // no disc image to extract, no title update, no Build. The game code is
+            // copied in off the main thread (a few hundred MB), then the game can start.
+            appendReport("GAME DATA\n  Dragon Age: Inquisition, copied to\n    "
+                    + GameData.destination(this).getAbsolutePath() + "\n");
+            inquisitionPreparing = true;
+            new Thread(() -> {
+                String done = GameData.prepareInquisition(GameActivity.this);
+                handler.post(() -> {
+                    inquisitionPreparing = false;
+                    if (!done.isEmpty()) {
+                        appendReport(done);
+                    }
+                    if (!GameData.inquisitionCode(GameActivity.this).isFile()) {
+                        appendReport("  no game code: copy libdaigame.so into the app's"
+                                + " folder, files/gamecode/ (tools/dai/build_gamecode.py)\n");
+                    }
+                    if (optionsPanel != null && preLaunch) {
+                        optionsPanel.setLaunchState(launchState());
+                    }
+                    bootWhenReady();
+                });
+            }, "inquisition-prepare").start();
+            return;
+        }
         java.io.File target = GameData.destination(this);
         boolean extracted = NativeBridge.extractIsComplete(target.getAbsolutePath());
         boolean needImage = false;

@@ -39,6 +39,9 @@ void RequestCheat(const std::string& name, const std::string& value);
 #include "warden_suspend.h"
 #include "warden_thermal.h"
 #include "warden_vulkan_loader.h"
+#include "xenia/base/clock.h"
+#include "warden_cpu_report.h"
+#include "warden_trace.h"
 #include "xenia/base/logging.h"
 #include "xenia/ui/vulkan/vulkan_device.h"
 #include "xenia/ui/vulkan/vulkan_instance.h"
@@ -270,6 +273,19 @@ bool Runtime::Startup(const std::string& data_dir) {
   xe::InitializeLogging("warden");
   XELOGI("Dragon Age Origins Recomp Android Duo: native runtime starting, data dir {}", data_dir);
   debug_mode::LogHeader(data_dir_);
+  StartCpuReport();  // the busiest threads every 10 s (performance)
+  StartGuestTraceSwitch();  // the prologue's trace flag (hooks.h), before guest code
+
+  // The Xenon's timebase runs at 50 MHz. Xenia's Emulator sets that (emulator.cc); the
+  // runtime never did, so the guest clock ran at the host counter's rate - 1 GHz
+  // (CLOCK_MONOTONIC_RAW in nanoseconds) - 20 times the console's. A title that keeps the
+  // timebase's low 32 bits saw them wrap every 4.3 s instead of every 86 s, and one that
+  // takes the 50 MHz for granted rather than asking KeQueryPerformanceFrequency saw
+  // time at the wrong rate (DAI, Phase 3: the prologue's Fade-to-cell cut never made).
+  // Set before any guest code or the GPU reads the clock.
+  xe::Clock::set_guest_tick_frequency(50000000);
+  XELOGI("guest clock: {} Hz (host counter {} Hz)", xe::Clock::guest_tick_frequency(),
+         xe::Clock::host_tick_frequency_platform());
 
   // Guest memory first. It reserves 4 GiB of address space and installs a fault
   // handler, and if either fails there is no point creating a Vulkan device.
@@ -692,6 +708,39 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
   std::string modules_detail;
   const bool modules_ok = boot_image_.loaded &&
                           title_modules::Register(game_data_dir, *memory_, &modules_detail);
+  if (game::IsInquisition()) {
+    // Inquisition's four install packages (disc 1), copied beside the game's data as
+    // content/00000002/<content ID>/ - 6.8 GB that a computer can put in the app's
+    // shared folder but not in its private files.
+    const std::string packages = game_data_dir + "/../content/00000002";
+    struct stat st;
+    if (stat(packages.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      setenv("WARDEN_PACKAGES_DIR", packages.c_str(), 1);
+      XELOGI("boot: install packages from {}", packages);
+    }
+  }
+  if (modules_ok && game::IsInquisition()) {
+    // Inquisition's library carries its DLLs' code too: each one's call table is filled
+    // now, before the launcher loads it (XexLoadImage only maps the image).
+    for (const char* dll : game::kInquisitionDlls) {
+      const PPCFuncMapping* mappings = game::ModuleMappings(dll);
+      if (!mappings) {
+        XELOGW("boot: {} - not in the game's code; calls into it fail", dll);
+        continue;
+      }
+      size_t count = 0;
+      while (mappings[count].host) {
+        ++count;
+      }
+      size_t written = 0;
+      if (title_modules::FillTable(dll, mappings, count, &written)) {
+        XELOGI("boot: {} - {} of {} translated functions in its call table", dll, written,
+               count);
+      } else {
+        XELOGW("boot: {} - not among the game's files", dll);
+      }
+    }
+  }
   if (boot_image_.loaded && !modules_ok) {
     XELOGE("boot: modules: {}", modules_detail);
     guest_boot_.detail = "not attempted - " + modules_detail;
