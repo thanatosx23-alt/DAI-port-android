@@ -979,6 +979,11 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // DAO_HACK_READBACK_LENGTHS= (empty) none.
     setenv("DAO_HACK_READBACK_LENGTHS", "4000:160040", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
+    // The submission ends after each draw exporting into DA3.Main's job pool, so the
+    // job's start word reaches guest memory without waiting for the rest of the frame:
+    // the main thread polls it (run42, 2026-12-19: frames 145-153 ms vs 167-182 ms
+    // standing still in the Hinterlands). DAI_SUBMIT_AFTER_JOB_EXPORT=0 turns it off.
+    setenv("DAI_SUBMIT_AFTER_JOB_EXPORT", "1", 0);
     // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
     // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
