@@ -41,15 +41,15 @@ import java.util.Map;
 final class DeckView extends LinearLayout {
 
     // SECOND-SCREEN.md §4's palette, recoloured for DAI Mobile: Fade green on night-sky slate.
-    static final int DEEP = 0xFF081014;
-    static final int STONE = 0xFF101C22;
-    static final int EDGE = 0xFF1F3A3A;
-    static final int BRASS = 0xFF4FD08A;
-    static final int BRASS_DIM = 0xFF2A7A55;
-    static final int PARCHMENT = 0xFFCFE6DA;
-    static final int INK_ON_PARCHMENT = 0xFF14261E;
-    static final int TEXT = 0xFFCADBD2;
-    static final int FAINT = 0xFF7A8C84;
+    static final int DEEP = 0xFF100808;
+    static final int STONE = 0xFF1E1010;
+    static final int EDGE = 0xFF3A1A1A;
+    static final int BRASS = 0xFFD0382E;
+    static final int BRASS_DIM = 0xFF8A1E1A;
+    static final int PARCHMENT = 0xFFE6D0CA;
+    static final int INK_ON_PARCHMENT = 0xFF2A1210;
+    static final int TEXT = 0xFFDCC8C4;
+    static final int FAINT = 0xFF8C7C7A;
     static final int BLOOD = 0xFF7A1518;
     static final int HEALTH = 0xFFA3201F;
     static final int MANA = 0xFF2E5C8A;
@@ -1508,13 +1508,13 @@ final class DeckView extends LinearLayout {
 
         MapView(Context context) {
             super(context);
-            badge.setColor(0xEB0B1418);
+            badge.setColor(0xEB140B0B);
             rim.setStyle(Paint.Style.STROKE);
             glyph.setStyle(Paint.Style.FILL);
             glyphLine.setStyle(Paint.Style.STROKE);
             glyphLine.setStrokeCap(Paint.Cap.ROUND);
             glyphLine.setStrokeJoin(Paint.Join.ROUND);
-            cut.setColor(0xFF0B1418);
+            cut.setColor(0xFF140B0B);
             label.setColor(TEXT);
             label.setTextSize(dp(12));
             label.setTypeface(bodyFace);
@@ -2016,17 +2016,17 @@ final class DeckView extends LinearLayout {
         /** A marker: a dark disc, its rim the kind's colour (brighter when open), its glyph. */
         private void drawIcon(Canvas canvas, int kind, int which, float x, float y, boolean open) {
             float r = iconRadius(kind);
-            int colour = kind == 3 ? 0xFF9BF0C0 : kind == 2 ? HEALTH : kind == 1 ? BRASS : PARCHMENT;
+            int colour = kind == 3 ? 0xFFF0A49C : kind == 2 ? HEALTH : kind == 1 ? BRASS : PARCHMENT;
             if (kind == 3) {
                 // The member the player controls: a soft gold halo around a gold rim.
-                halo.setColor(0x669BF0C0);
+                halo.setColor(0x66F0A49C);
                 canvas.drawCircle(x, y, r + dp(4), halo);
             }
             canvas.drawCircle(x, y, r, badge);
-            rim.setColor(open ? 0xFFD6F7E4 : colour);
+            rim.setColor(open ? 0xFFF7DCD6 : colour);
             rim.setStrokeWidth(open || kind == 3 ? dp(2.5f) : dp(1.5f));
             canvas.drawCircle(x, y, r - dp(1), rim);
-            glyph.setColor(kind == 3 ? 0xFFE4FFEE : kind == 2 ? 0xFFE8B4A8 : colour);
+            glyph.setColor(kind == 3 ? 0xFFFFEAE6 : kind == 2 ? 0xFFE8B4A8 : colour);
             glyphLine.setColor(glyph.getColor());
             canvas.save();
             canvas.translate(x, y);

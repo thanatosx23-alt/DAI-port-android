@@ -37,7 +37,9 @@ android {
         // (the owner's own, run-as and the test tools) dev.dairecompandroid.duo, the
         // release prod.dairecompandroid.duo (set below, androidComponents). Until then both
         // had one id with a person's name in it.
-        applicationId = "dev.dairecompandroid.duo"
+        // Dragon Age II (2026-12-19): its own ids, so it installs beside DAI Mobile with
+        // its own data folder (Android/data/dev.da2recompandroid.duo).
+        applicationId = "dev.da2recompandroid.duo"
         minSdk = 33
 
         // The AYN Thor runs Android 13 / API 33 (device/thor-profile.md). Targeting
@@ -130,7 +132,7 @@ android {
             versionNameSuffix = "-debug"
             // Its own name on the home screen: the owner plays on the published app and
             // fixes bugs on this one, side by side.
-            manifestPlaceholders["appLabel"] = "DAI Mobile"
+            manifestPlaceholders["appLabel"] = "DA2 Mobile"
         }
         release {
             isMinifyEnabled = false
@@ -147,7 +149,7 @@ android {
             // install without touching the real one.
             if (project.hasProperty("warden.clean")) {
                 versionNameSuffix = "-clean"
-                manifestPlaceholders["appLabel"] = "DAI Mobile clean test"
+                manifestPlaceholders["appLabel"] = "DA2 Mobile clean test"
             }
         }
     }
@@ -195,7 +197,7 @@ androidComponents {
         // developer's Vulkan debugging tool (bootstrap --validation-layer puts it in jniLibs).
         variant.packaging.jniLibs.excludes.add("**/libVkLayer_khronos_validation.so")
         variant.applicationId.set(
-            "prod.dairecompandroid.duo" + if (project.hasProperty("warden.clean")) ".clean" else "")
+            "prod.da2recompandroid.duo" + if (project.hasProperty("warden.clean")) ".clean" else "")
     }
 }
 

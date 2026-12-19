@@ -127,13 +127,13 @@ final class OptionsPanel {
         String status = "";
     }
 
-    private static final int GOLD = 0xFF5FE09A;
-    private static final int GOLD_DIM = 0xFF2A7A55;
-    private static final int PARCHMENT = 0xFFD0E2D8;
-    private static final int GREY = 0xFF97A8A0;
-    private static final int FAINT = 0xFF6E7F78;
-    private static final int CARD = 0xF20B1418;
-    private static final int SELECTED = 0x3D4FD08A;
+    private static final int GOLD = 0xFFE2524A;
+    private static final int GOLD_DIM = 0xFF8A1E1A;
+    private static final int PARCHMENT = 0xFFE4D2CE;
+    private static final int GREY = 0xFFA89A98;
+    private static final int FAINT = 0xFF7F706E;
+    private static final int CARD = 0xF2140B0B;
+    private static final int SELECTED = 0x3DD0382E;
     private static final int DIM = 0xB3000000;
 
     // Held on the stick or the hat, the selection moves again after this, then this often.
@@ -427,7 +427,7 @@ final class OptionsPanel {
     void openPreLaunch(LaunchState state) {
         preLaunch = true;
         launch = state;
-        title.setText("Dragon Age: Inquisition");
+        title.setText("Dragon Age II");
         showLaunchRows(true);
         tab = Options.TAB_LAUNCHER;
         selected = LAUNCH_ROW;

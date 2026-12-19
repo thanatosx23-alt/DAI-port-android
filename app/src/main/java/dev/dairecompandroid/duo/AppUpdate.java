@@ -53,7 +53,7 @@ final class AppUpdate {
     /** In a release's notes: not to be installed from the launcher. Not shown on GitHub. */
     static final String MANUAL_MARK = "<!-- manual-update -->";
     /** The published build: the one the releases' APKs update in place. */
-    private static final String PUBLISHED_PACKAGE = "prod.dairecompandroid.duo";
+    private static final String PUBLISHED_PACKAGE = "prod.da2recompandroid.duo";
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 20000;
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)\\.(\\d+)");

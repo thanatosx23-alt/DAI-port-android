@@ -118,8 +118,8 @@ public final class GameActivity extends Activity {
         // a frame to look at instead; until then, reading it off the handheld's screen
         // beats reading logcat on another machine.
         report = new TextView(this);
-        report.setTextColor(0xFF4FD08A);
-        report.setBackgroundColor(0xC00C161D);
+        report.setTextColor(0xFFD0382E);
+        report.setBackgroundColor(0xC0160C0C);
         report.setTextSize(11f);
         report.setPadding(24, 24, 24, 24);
         report.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -608,7 +608,7 @@ public final class GameActivity extends Activity {
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Quit Dragon Age: Inquisition?")
+                .setTitle("Quit Dragon Age II?")
                 .setMessage("Progress since the last save will be lost.")
                 .setPositiveButton("Quit", (dialog, which) -> {
                     NativeBridge.requestQuit("the player quit (Back)");
@@ -1038,22 +1038,22 @@ public final class GameActivity extends Activity {
             boolean code = GameData.inquisitionCode(this).isFile();
             state.canBuild = false;
             state.imageValue = "Copied";
-            state.imageDetail = "Dragon Age: Inquisition's files, copied into the app's folder"
+            state.imageDetail = "Dragon Age II's files, copied into the app's folder"
                     + " from a computer.";
             state.updateValue = "Not needed";
-            state.updateDetail = "Inquisition needs no title update.";
+            state.updateDetail = "Dragon Age II needs no title update.";
             state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
             state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
                     : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"
                     + " files/gamecode/, then open the app again.";
             state.ready = extracted && code && !inquisitionPreparing;
-            state.launchDetail = state.ready ? "Starts Dragon Age: Inquisition."
+            state.launchDetail = state.ready ? "Starts Dragon Age II."
                     : "Once the game's code is in (Build, below).";
             state.status = state.ready ? "Ready" : "Setting up";
             return state;
         }
         if (state.ready) {
-            state.launchDetail = "Starts Dragon Age: Inquisition with the settings on the other tabs.";
+            state.launchDetail = "Starts Dragon Age II with the settings on the other tabs.";
             state.status = "Ready";
         } else if (codeRunning || codeStarting) {
             state.launchDetail = "Once the game's code is made (Build, below).";
@@ -1258,7 +1258,7 @@ public final class GameActivity extends Activity {
         if (exit.startsWith("error:")) {
             ending = true;
             new android.app.AlertDialog.Builder(this)
-                    .setTitle("Dragon Age: Inquisition has to close")
+                    .setTitle("Dragon Age II has to close")
                     .setMessage(exit.substring("error:".length()))
                     .setCancelable(false)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> endProcess())
@@ -1318,7 +1318,7 @@ public final class GameActivity extends Activity {
             handler.post(() -> {
                 working.dismiss();
                 String text = name != null
-                        ? "The report is in Downloads/Dragon Age Inquisition:\n\n" + name
+                        ? "The report is in Downloads/Dragon Age II:\n\n" + name
                                 + "\n\nSend it with a description of what happened - from a"
                                 + " file manager or a messenger. The game ends now."
                                 + (saved == 1 ? "" : saved == 0
@@ -1388,7 +1388,7 @@ public final class GameActivity extends Activity {
             // Phase 3 (docs/DAI-PLAN.md): Inquisition's files copied from a computer -
             // no disc image to extract, no title update, no Build. The game code is
             // copied in off the main thread (a few hundred MB), then the game can start.
-            appendReport("GAME DATA\n  Dragon Age: Inquisition, copied to\n    "
+            appendReport("GAME DATA\n  Dragon Age II, copied to\n    "
                     + GameData.destination(this).getAbsolutePath() + "\n");
             inquisitionPreparing = true;
             new Thread(() -> {

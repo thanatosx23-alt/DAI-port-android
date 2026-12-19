@@ -63,13 +63,13 @@ final class PhotoOverlay {
         bar = new TextView(context);
         bar.setTypeface(Typeface.SERIF);
         bar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        bar.setTextColor(0xFFDDEBE3);
+        bar.setTextColor(0xFFEDDCD8);
         bar.setGravity(Gravity.CENTER);
         int pad = dp(8);
         bar.setPadding(pad * 2, pad / 2, pad * 2, pad / 2);
         GradientDrawable back = new GradientDrawable();
         back.setColor(0xB80E0B09);
-        back.setStroke(dp(1), 0xFF2A7A55);
+        back.setStroke(dp(1), 0xFF8A1E1A);
         back.setCornerRadius(dp(4));
         bar.setBackground(back);
         bar.setVisibility(View.GONE);
@@ -81,7 +81,7 @@ final class PhotoOverlay {
         saved = new TextView(context);
         saved.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
         saved.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        saved.setTextColor(0xFF4FD08A);
+        saved.setTextColor(0xFFD0382E);
         saved.setPadding(pad * 2, pad / 2, pad * 2, pad / 2);
         GradientDrawable savedBack = new GradientDrawable();
         savedBack.setColor(0xB80E0B09);
@@ -199,7 +199,7 @@ final class PhotoOverlay {
         String name = "Dragon Age - " + area + " - "
                 + new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(new Date())
                 + ".png";
-        String folder = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Inquisition";
+        String folder = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age II";
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, name);
         values.put(MediaStore.Downloads.MIME_TYPE, "image/png");
@@ -225,7 +225,7 @@ final class PhotoOverlay {
         final boolean savedOk = ok;
         Log.i(TAG, "photo: " + (ok ? "saved to " + folder + "/" + name : "not saved"));
         ui.post(() -> {
-            saved.setText(savedOk ? "Photo saved to Downloads/Dragon Age Inquisition"
+            saved.setText(savedOk ? "Photo saved to Downloads/Dragon Age II"
                     : "The photo could not be saved");
             savedUntil = System.currentTimeMillis() + SAVED_MS;
             saved.setVisibility(View.VISIBLE);

@@ -56,7 +56,7 @@ final class AboutPage {
         builder(activity).setTitle("About and licences")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
-                        text(activity, "DAI Mobile", about(appVersion),
+                        text(activity, "DA2 Mobile", about(appVersion),
                                 () -> show(activity, done));
                     } else {
                         Entry entry = entries.get(which - 1);
@@ -73,7 +73,7 @@ final class AboutPage {
         return "Version " + version
                 + (BuildConfig.RELEASE_NAME.isEmpty() ? "" : " - " + BuildConfig.RELEASE_NAME)
                 + ", commit " + BuildConfig.GIT_COMMIT + ".\n\n"
-                + "Dragon Age: Inquisition is BioWare's and Electronic Arts' game, and this app"
+                + "Dragon Age II is BioWare's and Electronic Arts' game, and this app"
                 + " holds none of it. It plays the copy you own: the game's program is"
                 + " translated from your disc's executables,"
                 + " and the game's pictures, sounds"

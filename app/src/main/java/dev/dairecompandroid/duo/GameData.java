@@ -103,7 +103,7 @@ final class GameData {
         File stamp = new File(destination(context), "extraction-complete.txt");
         if (!stamp.isFile()) {
             try (OutputStream out = new FileOutputStream(stamp)) {
-                out.write("copied from a computer (Inquisition)\n".getBytes(StandardCharsets.UTF_8));
+                out.write("copied from a computer (Dragon Age II)\n".getBytes(StandardCharsets.UTF_8));
                 done.append("  game folder marked as complete\n");
             } catch (IOException e) {
                 Log.e(TAG, "could not mark the copied game folder", e);
