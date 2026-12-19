@@ -967,20 +967,26 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // null/misaligned pointer on the boot thread, 2026-12-18) - it reads some of
     // these results before a fence write we could hook.
     setenv("DAI_READBACK_SMALL_DEFER", "0", 0);
-    // The 0x37000-byte light-tile resolve (1280x704) is read back as well: after some
-    // first loads the CPU rewrites constants in its 256 KB block every frame, its
-    // pages were re-uploaded from stale guest memory, and every other 32-px column
-    // of lighting went black (the Hinterlands stripes, 2026-12-18; a reload cleared
-    // them). DAO_HACK_READBACK_LENGTHS= (empty) turns it off.
-    setenv("DAO_HACK_READBACK_LENGTHS", "37000", 0);
+    // Resolves of 0x4000 bytes are read back as well: after some first loads the CPU
+    // rewrites data every frame in the 256 KB blocks around them, their pages were
+    // re-uploaded from guest memory that never got the resolved data, and every other
+    // 32-px column of lighting went black (the Hinterlands stripes, 2026-12-18/19;
+    // a reload cleared them). Found by bisecting resolve lengths with a fresh first
+    // load of one save each step; 0x37000 alone did not help. Only the one with dest
+    // pitch 00160040 - 64x22, the 40x22 grid of 32-px light tiles at 1280x704 - since
+    // the other 0x4000 resolves (a 64x64 chain several times a frame) cost ~30% of
+    // the frame rate. DAO_HACK_READBACK_LENGTHS=4000 reads back all of them,
+    // DAO_HACK_READBACK_LENGTHS= (empty) none.
+    setenv("DAO_HACK_READBACK_LENGTHS", "4000:160040", 0);
     setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
     // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
     // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
     setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
-           "deferred {}, 3D lookup red/blue swap ({})", getenv("DAO_HACK_READBACK_SMALL"),
-           getenv("DAI_READBACK_SMALL_DEFER"), getenv("DAO_HACK_3D_SWAP_RB"));
+           "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
+           getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
+           getenv("DAO_HACK_READBACK_LENGTHS"), getenv("DAO_HACK_3D_SWAP_RB"));
   }
   auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
   // with_presentation: a presenter for the window. The command processor starts its
