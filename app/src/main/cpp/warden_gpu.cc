@@ -984,6 +984,11 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // the main thread polls it (run42, 2026-12-19: frames 145-153 ms vs 167-182 ms
     // standing still in the Hinterlands). DAI_SUBMIT_AFTER_JOB_EXPORT=0 turns it off.
     setenv("DAI_SUBMIT_AFTER_JOB_EXPORT", "1", 0);
+    // The ring read pointer is written back after every primary-ring packet: DA3.Main's
+    // D3D worker spins (84519AC8) until it passes a position (run45, 2026-12-19: frames
+    // 139-164 ms standing still, 123-150 moving, vs 152-170 / 162-212). DAI_EARLY_READ_PTR=0
+    // turns it off.
+    setenv("DAI_EARLY_READ_PTR", "1", 0);
     // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
     // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
