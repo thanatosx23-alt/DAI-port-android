@@ -206,9 +206,20 @@ void NoteKThreadForClock(uint8_t* base, uint32_t kthread) {
     return;
   }
   started = true;
-  XELOGI("guest threads: KTHREAD +0x58 runs as a clock (DAI_KTHREAD_CLOCK)");
+  // DAI_KTHREAD_CLOCK_DELAY=<seconds>: the clock starts only that long after the first
+  // guest thread, so DA3.Splash (which hung with it) is done before it runs - a test of
+  // whether letting DA3.Main's idle workers block frees a core for the game (2026-12-19:
+  // a worker spins in 8451B6D8 ~90% of a big core while the main thread waits on jobs).
+  static const int delay_seconds = [] {
+    const char* v = std::getenv("DAI_KTHREAD_CLOCK_DELAY");
+    return v ? std::atoi(v) : 0;
+  }();
+  XELOGI("guest threads: KTHREAD +0x58 runs as a clock (DAI_KTHREAD_CLOCK), from {} s",
+         delay_seconds);
   std::thread([base] {
     std::vector<uint32_t> kthreads;
+    std::this_thread::sleep_for(std::chrono::seconds(delay_seconds));
+    XELOGI("guest threads: the KTHREAD +0x58 clock starts now");
     for (;;) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       {
