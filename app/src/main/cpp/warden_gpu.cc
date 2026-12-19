@@ -626,7 +626,8 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
   if (!getenv("DAO_GPU_FRAME_TRACE")) {
     // files/trace-swap: a swap number, or "busy" for the first frame after one with
     // 60 or more draws (the first frame of a fuller scene, wherever it falls).
-    std::string swap = warden::game::IsInquisition() ? "" : "600";
+    std::string swap =
+        warden::game::IsInquisition() || warden::game::IsDragonAge2() ? "" : "600";
     if (FILE* file = fopen((capture_dir + "/trace-swap").c_str(), "r")) {
       char word[16] = {};
       if (fscanf(file, "%15s", word) == 1 && word[0]) {
@@ -992,6 +993,19 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
            "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
            getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
            getenv("DAO_HACK_READBACK_LENGTHS"), getenv("DAO_HACK_3D_SWAP_RB"));
+  }
+  if (warden::game::IsDragonAge2()) {
+    // Dragon Age II: Inquisition's general settings as a start (memexport and small
+    // resolves read back, no 3D lookup red/blue swap, no direct resolve), not its
+    // Inquisition-only ones (resolve lengths, job-pool submissions).
+    xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
+    setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
+    setenv("DAI_READBACK_SMALL_DEFER", "0", 0);
+    setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
+    setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
+    XELOGI("GPU: Dragon Age II - memexport readback, small-resolve readback ({} bytes), "
+           "3D lookup red/blue swap ({})",
+           getenv("DAO_HACK_READBACK_SMALL"), getenv("DAO_HACK_3D_SWAP_RB"));
   }
   auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
   // with_presentation: a presenter for the window. The command processor starts its

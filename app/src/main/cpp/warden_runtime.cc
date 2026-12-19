@@ -708,7 +708,8 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
   std::string modules_detail;
   const bool modules_ok = boot_image_.loaded &&
                           title_modules::Register(game_data_dir, *memory_, &modules_detail);
-  if (game::IsInquisition()) {
+  // Dragon Age II's DLC (Legacy, Mark of the Assassin, ...) the same way.
+  if (game::IsInquisition() || game::IsDragonAge2()) {
     // Inquisition's four install packages (disc 1), copied beside the game's data as
     // content/00000002/<content ID>/ - 6.8 GB that a computer can put in the app's
     // shared folder but not in its private files.

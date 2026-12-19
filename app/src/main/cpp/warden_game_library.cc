@@ -27,6 +27,8 @@ const PPCFuncMapping* g_mappings = kNoMappings;
 uint64_t g_config[4] = {};
 // Inquisition's library (IsInquisition): its DLLs' tables, as kInquisitionDlls orders them.
 bool g_inquisition = false;
+// Dragon Age II's library (IsDragonAge2): one module, default.xex, and no DLLs.
+bool g_dragon_age_2 = false;
 const PPCFuncMapping* g_dll_mappings[3] = {};
 
 // Inquisition's: the executable's table and each DLL's carry their module's symbol
@@ -38,12 +40,19 @@ const char* const kDllMappingSymbols[3] = {"PPCFuncMappings_DA3_Main",
 // Loads Inquisition's library (tools/dai/build_gamecode.py): it forwards none of the
 // runtime's overrides and has none of the Origins functions the runtime names - those
 // stay null, as on the desktop host (tools/dai/host/dai_host_game.cc).
+// Dragon Age II's (tools/dai/build_gamecode.py --title da2) is the same with no DLLs.
 bool LoadInquisition(void* handle, const std::string& path, const char* abi,
-                     std::string* error) {
+                     std::string* error, bool dragon_age_2) {
+  // The symbol prefix is the executable's file name as on the disc: Inquisition's
+  // "Default.xex", Dragon Age II's "default.xex".
   const auto* mappings = static_cast<const PPCFuncMapping*>(dlsym(handle, "PPCFuncMappings_Default"));
+  if (!mappings) {
+    mappings = static_cast<const PPCFuncMapping*>(dlsym(handle, "PPCFuncMappings_default"));
+  }
   const auto* config = static_cast<const uint64_t*>(dlsym(handle, "warden_gamecode_config"));
   if (!mappings || !config) {
-    *error = "Inquisition's game code has no function table for default.xex";
+    *error = std::string(dragon_age_2 ? "Dragon Age II" : "Inquisition") +
+             "'s game code has no function table for default.xex";
     dlclose(handle);
     return false;
   }
@@ -53,7 +62,7 @@ bool LoadInquisition(void* handle, const std::string& path, const char* abi,
     ++unbound;
   }
   std::string dlls;
-  for (size_t i = 0; i < 3; ++i) {
+  for (size_t i = 0; i < 3 && !dragon_age_2; ++i) {
     g_dll_mappings[i] = static_cast<const PPCFuncMapping*>(dlsym(handle, kDllMappingSymbols[i]));
     dlls += std::string(dlls.empty() ? "" : ", ") + kInquisitionDlls[i] +
             (g_dll_mappings[i] ? "" : " (absent)");
@@ -61,10 +70,12 @@ bool LoadInquisition(void* handle, const std::string& path, const char* abi,
   std::memcpy(g_config, config, sizeof(g_config));
   g_mappings = mappings;
   g_handle = handle;
-  g_inquisition = true;
-  XELOGI("game code: {} loaded (Inquisition, ABI {}): default.xex image {:08X}+{:X}, code "
+  g_inquisition = !dragon_age_2;
+  g_dragon_age_2 = dragon_age_2;
+  XELOGI("game code: {} loaded ({}, ABI {}): default.xex image {:08X}+{:X}, code "
          "{:08X}+{:X}; DLLs: {}; {} Origins functions the runtime names stay unbound",
-         path, abi, g_config[0], g_config[1], g_config[2], g_config[3], dlls, unbound);
+         path, dragon_age_2 ? "Dragon Age II" : "Inquisition", abi, g_config[0], g_config[1],
+         g_config[2], g_config[3], dlls.empty() ? "none" : dlls, unbound);
   return true;
 }
 
@@ -88,6 +99,11 @@ std::string LibraryPath(const std::string& files_dir) {
   if (access(inquisition.c_str(), R_OK) == 0) {
     return inquisition;
   }
+  // Dragon Age II's, the same way (tools/dai/build_gamecode.py --title da2).
+  const std::string dragon_age_2 = files_dir + "/gamecode/libda2game.so";
+  if (access(dragon_age_2.c_str(), R_OK) == 0) {
+    return dragon_age_2;
+  }
   return files_dir + "/gamecode/libdaogame.so";
 }
 
@@ -109,8 +125,8 @@ bool Load(const std::string& path, std::string* error) {
     return false;
   }
   if (const auto* title = static_cast<const char*>(dlsym(handle, "warden_gamecode_title"));
-      title && std::strcmp(title, "DAI") == 0) {
-    return LoadInquisition(handle, path, abi, error);
+      title && (std::strcmp(title, "DAI") == 0 || std::strcmp(title, "DA2") == 0)) {
+    return LoadInquisition(handle, path, abi, error, std::strcmp(title, "DA2") == 0);
   }
   const auto* mappings = static_cast<const PPCFuncMapping*>(dlsym(handle, "PPCFuncMappings_tu6"));
   const auto* config = static_cast<const uint64_t*>(dlsym(handle, "warden_gamecode_config"));
@@ -182,6 +198,8 @@ bool Loaded() { return g_handle != nullptr; }
 const PPCFuncMapping* Mappings() { return g_mappings; }
 
 bool IsInquisition() { return g_inquisition; }
+
+bool IsDragonAge2() { return g_dragon_age_2; }
 
 const PPCFuncMapping* ModuleMappings(const std::string& file) {
   for (size_t i = 0; i < 3; ++i) {

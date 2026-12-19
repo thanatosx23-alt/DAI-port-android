@@ -1043,8 +1043,8 @@ public final class GameActivity extends Activity {
             state.updateValue = "Not needed";
             state.updateDetail = "Dragon Age II needs no title update.";
             state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
-            state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
-                    : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"
+            state.buildDetail = code ? "The game's code (libda2game.so), built on a computer."
+                    : "Copy libda2game.so (tools/dai/build_gamecode.py --title da2) into the app's folder,"
                     + " files/gamecode/, then open the app again.";
             state.ready = extracted && code && !inquisitionPreparing;
             state.launchDetail = state.ready ? "Starts Dragon Age II."
@@ -1399,7 +1399,7 @@ public final class GameActivity extends Activity {
                         appendReport(done);
                     }
                     if (!GameData.inquisitionCode(GameActivity.this).isFile()) {
-                        appendReport("  no game code: copy libdaigame.so into the app's"
+                        appendReport("  no game code: copy libda2game.so into the app's"
                                 + " folder, files/gamecode/ (tools/dai/build_gamecode.py)\n");
                     }
                     if (optionsPanel != null && preLaunch) {

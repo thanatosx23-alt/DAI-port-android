@@ -80,12 +80,15 @@ final class GameData {
      */
     static boolean isInquisition(Context context) {
         File dir = destination(context);
-        return new File(dir, "default.xex").isFile() && new File(dir, "DA3.Main.xex").isFile();
+        // DA2 Mobile: Dragon Age II's disc root (default.xex and modules/campaign_base/;
+        // Origins' disc has modules/single_player/ instead).
+        return new File(dir, "default.xex").isFile()
+                && new File(dir, "modules/campaign_base").isDirectory();
     }
 
     /** Where the runtime loads Inquisition's game code from (warden_game_library.cc). */
     static File inquisitionCode(Context context) {
-        return new File(context.getFilesDir(), "gamecode/libdaigame.so");
+        return new File(context.getFilesDir(), "gamecode/libda2game.so");
     }
 
     /**
@@ -109,7 +112,7 @@ final class GameData {
                 Log.e(TAG, "could not mark the copied game folder", e);
             }
         }
-        File source = new File(context.getExternalFilesDir(null), "gamecode/libdaigame.so");
+        File source = new File(context.getExternalFilesDir(null), "gamecode/libda2game.so");
         File target = inquisitionCode(context);
         if (source.isFile() && (source.length() != target.length()
                 || source.lastModified() > target.lastModified())) {

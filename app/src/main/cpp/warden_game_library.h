@@ -43,6 +43,10 @@ const PPCFuncMapping* Mappings();
 // runtime names. True once such a library is loaded.
 bool IsInquisition();
 
+// Dragon Age II's game code: default.xex alone (no DLLs), and none of the Origins
+// functions the runtime names. True once such a library is loaded.
+bool IsDragonAge2();
+
 // A DLL's function table in the loaded library ("DA3.Main.xex" -> its
 // PPCFuncMappings_DA3_Main), nullptr-terminated; nullptr when the library has none.
 const PPCFuncMapping* ModuleMappings(const std::string& file);

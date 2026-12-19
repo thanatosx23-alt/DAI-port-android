@@ -27,6 +27,12 @@ Android/data/dev.dairecompandroid.duo/files/gamecode/libdaigame.so).
 
     python3 tools/dai/build_gamecode.py [--jobs N] [--ndk DIR]
 
+Dragon Age II (DA2 Mobile) the same way, from work/da2 (recomp_setup.py --work work/da2):
+default.xex alone, title "DA2", build/da2/gamecode/libda2game.so and
+docs/data/da2-imports.txt:
+
+    python3 tools/dai/build_gamecode.py --title da2
+
 Resumable: an object is kept until its source or the hooks change. Everything goes to
 build/dai/gamecode/ (git ignores build/).
 """
@@ -42,14 +48,24 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# Each title's folders, library, names list and modules (--title).
+TITLES = {
+    "dai": dict(work="dai", library="libdaigame.so", shim_title="DAI",
+                game="Inquisition", modules=["Default", "DA3.Main", "DA3.Splash",
+                                             "Engine.BuildInfo"]),
+    "da2": dict(work="da2", library="libda2game.so", shim_title="DA2",
+                game="Dragon Age II", modules=["default"]),
+}
 WORK_PPC = ROOT / "work" / "dai" / "ppc"
 OUT = ROOT / "build" / "dai" / "gamecode"
+LIBRARY = "libdaigame.so"
+TITLE = TITLES["dai"]
 HOOKS = ROOT / "app" / "src" / "main" / "assets" / "gamecode" / "hooks.h"
 ABI_HEADER = ROOT / "app" / "src" / "main" / "cpp" / "warden_gamecode_abi.h"
 SIMDE = ROOT / "third_party" / "XenonRecomp" / "thirdparty" / "simde"
 NAMES = ROOT / "docs" / "data" / "dai-imports.txt"
 API = 33
-MODULES = ["Default", "DA3.Main", "DA3.Splash", "Engine.BuildInfo"]
+MODULES = TITLE["modules"]
 DECLARATION = re.compile(r"^PPC_EXTERN_FUNC\(__imp__(\w+)\);", re.M)
 GUEST_FUNCTION = re.compile(r"^(\w+_)?sub_[0-9A-Fa-f]{8}$")
 
@@ -98,11 +114,12 @@ def write_shim(path):
         "extern \"C\" __attribute__((visibility(\"default\"))) const char "
         "warden_gamecode_abi[] = \"%s\";\n"
         "extern \"C\" __attribute__((visibility(\"default\"))) const char "
-        "warden_gamecode_title[] = \"DAI\";\n"
+        "warden_gamecode_title[] = \"%s\";\n"
         "// default.xex's layout as translated (Default's ppc_config.h).\n"
         "extern \"C\" __attribute__((visibility(\"default\"))) const uint64_t "
         "warden_gamecode_config[4] = {\n"
-        "    PPC_IMAGE_BASE, PPC_IMAGE_SIZE, PPC_CODE_BASE, PPC_CODE_SIZE};\n" % abi())
+        "    PPC_IMAGE_BASE, PPC_IMAGE_SIZE, PPC_CODE_BASE, PPC_CODE_SIZE};\n"
+        % (abi(), TITLE["shim_title"]))
     if not path.is_file() or path.read_text() != text:
         path.write_text(text, newline="\n")
 
@@ -136,7 +153,8 @@ def import_names():
 
 
 def write_names(names):
-    text = ("# Inquisition's imports, all four modules (tools/dai/build_gamecode.py).\n"
+    text = ("# %s's imports, %s (tools/dai/build_gamecode.py).\n"
+            % (TITLE["game"], "all four modules" if len(MODULES) > 1 else "default.xex") +
             "# tools/gen_import_stubs.py makes libwarden.so's weak stubs from this list.\n" +
             "".join(n + "\n" for n in names))
     if not NAMES.is_file() or NAMES.read_text() != text:
@@ -149,8 +167,17 @@ def main():
     ap.add_argument("--ndk", help="the NDK's folder (default: found under the SDK)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--names-only", action="store_true",
-                    help="only write docs/data/dai-imports.txt")
+                    help="only write the imports list (docs/data/<title>-imports.txt)")
+    ap.add_argument("--title", choices=sorted(TITLES), default="dai",
+                    help="dai (Inquisition, the default) or da2 (Dragon Age II)")
     a = ap.parse_args()
+    global WORK_PPC, OUT, NAMES, MODULES, LIBRARY, TITLE
+    TITLE = TITLES[a.title]
+    WORK_PPC = ROOT / "work" / TITLE["work"] / "ppc"
+    OUT = ROOT / "build" / TITLE["work"] / "gamecode"
+    NAMES = ROOT / "docs" / "data" / ("%s-imports.txt" % a.title)
+    MODULES = TITLE["modules"]
+    LIBRARY = TITLE["library"]
 
     missing = [m for m in MODULES if not (WORK_PPC / m / "ppc_config.h").is_file()]
     if missing:
@@ -175,7 +202,7 @@ def main():
     shim = OUT / "dai_shim.cpp"
     OUT.mkdir(parents=True, exist_ok=True)
     write_shim(shim)
-    work.append((shim, OUT / "obj" / "dai_shim.o", WORK_PPC / "Default"))
+    work.append((shim, OUT / "obj" / "dai_shim.o", WORK_PPC / MODULES[0]))
 
     todo = [w for w in work if stale(w[0], w[1])]
     print("%d files, %d to compile" % (len(work), len(todo)), flush=True)
@@ -215,14 +242,14 @@ def main():
     if r.returncode != 0:
         raise SystemExit("error: the libwarden.so stub did not link:\n" + r.stderr)
 
-    library = OUT / "libdaigame.so"
+    library = OUT / LIBRARY
     objects = [w[1] for w in work]
     rsp = OUT / "link.rsp"
     rsp.write_text("\n".join('"%s"' % str(o).replace("\\", "/") for o in objects) + "\n")
     link = ([str(cxx)] + target_flags(sysroot) +
             ["-shared", "-o", str(library), "@" + str(rsp),
              # The game's calls among its own functions bound inside it, as daogame.
-             "-Wl,-Bsymbolic", "-Wl,-soname,libdaigame.so",
+             "-Wl,-Bsymbolic", "-Wl,-soname," + LIBRARY,
              "-Wl,-z,max-page-size=16384",
              # The app's C++ library (ANDROID_STL=c++_shared), not a copy of its own.
              "-nostdlib++", "-lc++_shared",
@@ -233,7 +260,8 @@ def main():
         raise SystemExit("error: the link failed:\n" + "\n".join(r.stderr.splitlines()[:30]))
     digest = hashlib.sha256(library.read_bytes()).hexdigest()
     print("built %s, %.1f MB, SHA-256 %s" % (library, library.stat().st_size / 1e6, digest))
-    print("next: copy it to the phone's Android/data/dev.dairecompandroid.duo/files/gamecode/")
+    print("next: copy it to the phone's Android/data/%s/files/gamecode/"
+          % ("dev.da2recompandroid.duo" if TITLE["work"] == "da2" else "dev.dairecompandroid.duo"))
     return 0
 
 

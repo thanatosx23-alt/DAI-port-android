@@ -137,20 +137,35 @@ def names_in_header(path):
             if not GUEST_FUNCTION.match(bare)]
 
 
-def dai_headers():
-    return sorted(DAI_WORK_PPC.glob("*/ppc_recomp_shared.h")) if DAI_WORK_PPC.is_dir() else []
+# Dragon Age II (DA2 Mobile) the same way: tools/dai/recomp_setup.py --work work/da2,
+# its list written by tools/dai/build_gamecode.py --title da2. One libwarden.so serves
+# both titles, so it stubs the union of the two lists.
+DA2_WORK_PPC = ROOT / "work" / "da2" / "ppc"
+DA2_NAMES = ROOT / "docs" / "data" / "da2-imports.txt"
+
+
+def dai_headers(work=DAI_WORK_PPC):
+    return sorted(work.glob("*/ppc_recomp_shared.h")) if work.is_dir() else []
+
+
+def title_imports(work, names):
+    """A later title's imports: from its headers when recompiled here, else its list."""
+    headers = dai_headers(work)
+    if headers:
+        return set(n for h in headers for n in names_in_header(h))
+    if names.is_file():
+        return set("__imp__" + line.strip() for line in
+                   names.read_text(encoding="utf-8").splitlines()
+                   if line.strip() and not line.startswith("#"))
+    return set()
 
 
 def read_imports():
     if SHARED_HEADER.is_file():
         return sorted(set(names_in_header(SHARED_HEADER)))
-    headers = dai_headers()
-    if headers:
-        return sorted(set(n for h in headers for n in names_in_header(h)))
-    if DAI_NAMES.is_file():
-        return sorted(set("__imp__" + line.strip() for line in
-                          DAI_NAMES.read_text(encoding="utf-8").splitlines()
-                          if line.strip() and not line.startswith("#")))
+    found = title_imports(DAI_WORK_PPC, DAI_NAMES) | title_imports(DA2_WORK_PPC, DA2_NAMES)
+    if found:
+        return sorted(found)
     raise SystemExit(
         f"error: {SHARED_HEADER} not found.\n"
         f"       The title has not been recompiled - see tools/recompile.py.")
