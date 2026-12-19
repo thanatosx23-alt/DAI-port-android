@@ -7803,8 +7803,33 @@ EDITS = [
      "    shared_memory_->RangeWrittenByGpu(memexport_range.base_address_dwords << 2,\n"
      "                                      memexport_range.size_bytes);\n"
      "  }\n"),
+    (PM4_H, "DAI: the read pointer written back after each primary-ring packet",
+     "  } while (reader_.read_count());\n"
+     "\n"
+     "  COMMAND_PROCESSOR::OnPrimaryBufferEnd();\n",
+     "    // DAI (Phase 3): the read pointer written back after each packet, as the real\n"
+     "    // CP moves it while it reads, not only once the whole stretch is done. DA3.Main's\n"
+     "    // D3D waits on it (84519AC8 spins until it passes a ring position) and its worker\n"
+     "    // spent most of its time there. DAI_EARLY_READ_PTR=1 turns it on.\n"
+     "    static const bool dai_early_read_ptr = [] {\n"
+     "      const char* value = getenv(\"DAI_EARLY_READ_PTR\");\n"
+     "      return value && value[0] == '1';\n"
+     "    }();\n"
+     "    if (dai_early_read_ptr && read_ptr_writeback_ptr_ && reader_.read_count()) {\n"
+     "      xe::store_and_swap<uint32_t>(\n"
+     "          memory_->TranslatePhysical(read_ptr_writeback_ptr_),\n"
+     "          uint32_t(reader_.read_offset() / sizeof(uint32_t)));\n"
+     "      warden_gpu_progress_note();\n"
+     "    }\n"
+     "  } while (reader_.read_count());\n"
+     "\n"
+     "  COMMAND_PROCESSOR::OnPrimaryBufferEnd();\n"),
+    (PM4_H, "DAI: the progress note declared for the early read pointer",
+     "uint32_t COMMAND_PROCESSOR::ExecutePrimaryBuffer(uint32_t read_index,\n",
+     "extern \"C\" void warden_gpu_progress_note();  // DAI (Phase 3)\n"
+     "\n"
+     "uint32_t COMMAND_PROCESSOR::ExecutePrimaryBuffer(uint32_t read_index,\n"),
 ]
-
 
 def graft_files():
     out = {}
