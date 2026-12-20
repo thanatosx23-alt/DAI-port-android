@@ -208,7 +208,8 @@ bool EnsurePool() {
   std::memset(Base() + base, 0, size);
   // The physical address the library subtracts to get a context's hardware id (physical
   // memory is aliased at offset 0 here, so the pool's address is its physical address).
-  StoreWord(Base() + kRegisterWindow + 4 * kRegContextArrayAddress, base);
+  // Little-endian, as every APU register (see TakeRegisterGroup).
+  std::memcpy(Base() + kRegisterWindow + 4 * kRegContextArrayAddress, &base, sizeof(base));
   g_pool.store(base, std::memory_order_release);
   StartRegisterPoller();
   XELOGI("XMA: context pool of {} at {:08X}; the decoder is FFmpeg's xmaframes", kContextCount,
@@ -496,7 +497,11 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
     if (!value) {
       continue;
     }
-    value = __builtin_bswap32(__atomic_exchange_n(word, 0u, __ATOMIC_ACQ_REL));
+    // The APU's registers are little-endian: the library stores byte-reversed words, and
+    // Xenia's WriteRegister swaps the guest's value back. So the host-order word as it
+    // lies in memory is the bit mask (DA2 run4: read swapped, context 0's kicks showed
+    // as context 24's and nothing was decoded).
+    value = __atomic_exchange_n(word, 0u, __ATOMIC_ACQ_REL);
     while (value) {
       const uint32_t index = group * 32 + uint32_t(__builtin_ctz(value));
       value &= value - 1;
@@ -506,8 +511,14 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
       Slot& slot = g_slots[index];
       if (kind == 0) {
         const uint64_t n = g_register_kicks.fetch_add(1) + 1;
-        if (n <= 4) {
-          XELOGI("XMA: the title kicked context {} through the register window", index);
+        if (n <= 8) {
+          bool allocated;
+          {
+            std::lock_guard<std::mutex> lock(slot.mutex);
+            allocated = slot.allocated;
+          }
+          XELOGI("XMA: the title kicked context {} through the register window ({})", index,
+                 allocated ? "allocated" : "NOT allocated");
         }
         slot.enabled.store(true, std::memory_order_release);
         RunIfEnabled(index);
@@ -539,7 +550,8 @@ void RegisterPoller() {
     // The context the hardware is "processing", rotating as Xenia's read does, so a lock
     // waiting for its context to be out of the hardware never waits forever.
     rotating = (rotating + 1) % kContextCount;
-    StoreWord(base + kRegisterWindow + 4 * kRegCurrentContextIndex, rotating);
+    std::memcpy(base + kRegisterWindow + 4 * kRegCurrentContextIndex, &rotating,
+                sizeof(rotating));
   }
 }
 
