@@ -293,6 +293,25 @@ def stem(name):
     return name[:-4] if name.lower().endswith(".xex") else name
 
 
+# Function bounds XenonRecomp's analysis gets wrong, by module SHA-1 (prefix): written
+# into the module's TOML as `functions = [...]`. A function cut at a conditional return
+# leaves its tail as an orphan nobody calls, and the translation falls off its end.
+KNOWN_FUNCTIONS = {
+    # Dragon Age II default.xex
+    "f5970c78": [
+        (0x82A44DD8, 0x30, "dispatcher + tail-call stubs; else undeclared labels"),
+        (0x82AD5B70, 0xA0, "CRT memset: cut at bdzlr 82AD5BF8, its last 1-2 bytes unset"),
+    ],
+}
+
+
+def known_functions(sha1_hex):
+    for prefix, entries in KNOWN_FUNCTIONS.items():
+        if sha1_hex.lower().startswith(prefix):
+            return entries
+    return []
+
+
 def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1), jumps=None):
     jumps = jumps or {}
     rel = lambda p: os.path.relpath(p, config_dir).replace(os.sep, "/")  # noqa: E731
@@ -335,6 +354,12 @@ def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1), jumps
             lines.append("# %s = ?  # %d candidates: %s" % (key, len(addrs), ", ".join("0x%08X" % x for x in addrs)))
         else:
             lines.append("# %s: none - the module has no %s" % (key, key.split("_")[0]))
+    known = known_functions(module["sha1"])
+    if known:
+        lines += ["", "# Bounds the analysis gets wrong (KNOWN_FUNCTIONS).", "functions = ["]
+        for address, size, why in known:
+            lines.append("    { address = 0x%08X, size = 0x%X }, # %s" % (address, size, why))
+        lines.append("]")
     lines += [
         "",
         "invalid_instructions = [",
