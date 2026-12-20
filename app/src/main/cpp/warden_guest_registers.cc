@@ -318,6 +318,52 @@ void LogGuestObjectsOnFault(const void* membase) {
                           word(at + row + 20), word(at + row + 24), word(at + row + 28));
     }
   }
+  // DA2's Wwise play context (r31 in 82A44E08): a stack of 12-byte entries {node, flags,
+  // pick state} ending at [r31+8]; the pick (82A44990) uses the last entry's state.
+  {
+    const uint32_t play = ctx->r31.u32 & ~3u;
+    const uint32_t top = plausible(play) ? word(play + 8) : 0;
+    const uint32_t entry = top - 12;
+    if (plausible(top) && plausible(entry)) {
+      const uint32_t entry_node = word(entry), state = word(entry + 8) & ~3u;
+      __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                          "  play entry %08X: node %08X flags %08X state %08X", entry,
+                          entry_node, word(entry + 4), state);
+      if (plausible(state)) {
+        __android_log_print(
+            ANDROID_LOG_FATAL, "Warden",
+            "  entry state %08X: %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X",
+            state, word(state), word(state + 4), word(state + 8), word(state + 12),
+            word(state + 16), word(state + 20), word(state + 24), word(state + 28),
+            word(state + 32), word(state + 36), word(state + 40));
+        const uint32_t bit_a = word(state + 36), bit_b = word(state + 40);
+        __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                            "  entry state bitmaps: A %08X -> %08X, B %08X -> %08X", bit_a,
+                            plausible(bit_a) ? word(bit_a & ~3u) : 0, bit_b,
+                            plausible(bit_b) ? word(bit_b & ~3u) : 0);
+      }
+      if (plausible(entry_node & ~3u)) {
+        const uint32_t n = entry_node & ~3u;
+        const uint32_t begin = word(n + 16), end = word(n + 20);
+        __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                            "  entry node %08X: children %08X..%08X, +12 %08X +28 %08X "
+                            "byte36 %02X byte37 %02X half40 %04X",
+                            n, begin, end, word(n + 12), word(n + 28), base[n + 36],
+                            base[n + 37], (base[n + 40] << 8) | base[n + 41]);
+        if (plausible(begin) && end >= begin) {
+          const uint32_t count = std::min<uint32_t>((end - begin) / 4, 12);
+          for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t child = word(begin + 4 * i) & ~3u;
+            if (plausible(child)) {
+              __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                                  "  entry child %u %08X: weight %04X", i, child,
+                                  (base[child + 14] << 8) | base[child + 15]);
+            }
+          }
+        }
+      }
+    }
+  }
   // DA2's Wwise random pick (82A44E08/82A44990): r28 is the node, its children vector at
   // +16/+20 and its pick state at +32 - what the pick summed and where it ran off.
   const uint32_t node = ctx->r28.u32 & ~3u;
