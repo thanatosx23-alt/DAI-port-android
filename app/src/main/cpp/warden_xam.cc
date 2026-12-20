@@ -40,6 +40,7 @@
 #include "warden_guest_registers.h"
 #include "warden_keyboard.h"
 #include "warden_lifecycle.h"
+#include "warden_locale.h"
 #include "warden_objects.h"
 #include "warden_threads.h"
 #include "warden_title.h"
@@ -1148,6 +1149,14 @@ PPC_FUNC(__imp__XamShowAchievementsUI) {
   (void)base;
   XELOGI("[{}] XamShowAchievementsUI -> nothing shown", warden::CurrentGuestThreadName());
   ctx.r3.u64 = kErrorSuccess;
+}
+
+// DWORD XGetLanguage() - Dragon Age II asks for the console's language this way: the
+// Language option's (files/language, warden_locale.h), as ExGetXConfigSetting's
+// language setting reports it.
+PPC_FUNC(__imp__XGetLanguage) {
+  (void)base;
+  ctx.r3.u64 = warden::ConsoleLanguage();
 }
 
 // DWORD XamShowMarketplaceUI(...) - no online functionality in this app: nothing shown.
