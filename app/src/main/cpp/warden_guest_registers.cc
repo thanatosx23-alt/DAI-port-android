@@ -13,6 +13,7 @@
 
 #include <android/log.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "ppc_recomp_shared.h"
@@ -297,6 +298,10 @@ void LogGuestObjectsOnFault(const void* membase) {
       {"[r3]", plausible(r3) ? word(r3 & ~3u) : 0},
       {"r10", ctx->r10.u32},
       {"r11", ctx->r11.u32},
+      {"r26", ctx->r26.u32},
+      {"r27", ctx->r27.u32},
+      {"r28", ctx->r28.u32},
+      {"r29", ctx->r29.u32},
       {"r30", ctx->r30.u32},
       {"r31", ctx->r31.u32},
   };
@@ -311,6 +316,40 @@ void LogGuestObjectsOnFault(const void* membase) {
                           entry.name, at + row, word(at + row), word(at + row + 4),
                           word(at + row + 8), word(at + row + 12), word(at + row + 16),
                           word(at + row + 20), word(at + row + 24), word(at + row + 28));
+    }
+  }
+  // DA2's Wwise random pick (82A44E08/82A44990): r28 is the node, its children vector at
+  // +16/+20 and its pick state at +32 - what the pick summed and where it ran off.
+  const uint32_t node = ctx->r28.u32 & ~3u;
+  if (plausible(node)) {
+    const uint32_t begin = word(node + 16), end = word(node + 20), state = word(node + 32);
+    __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                        "  r28 node: children %08X..%08X (%d), state %08X, byte36 %02X byte37 "
+                        "%02X half40 %04X",
+                        begin, end, plausible(begin) && end >= begin ? int((end - begin) / 4) : -1,
+                        state, base[node + 36], base[node + 37],
+                        (base[node + 40] << 8) | base[node + 41]);
+    if (plausible(state & ~3u)) {
+      const uint32_t at = state & ~3u;
+      __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                          "  state %08X: %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X",
+                          at, word(at), word(at + 4), word(at + 8), word(at + 12),
+                          word(at + 16), word(at + 20), word(at + 24), word(at + 28),
+                          word(at + 32), word(at + 36), word(at + 40));
+    }
+    if (plausible(begin) && end >= begin) {
+      const uint32_t count = std::min<uint32_t>((end - begin) / 4, 12);
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t child = word(begin + 4 * i) & ~3u;
+        if (!plausible(child)) {
+          continue;
+        }
+        __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                            "  child %u %08X: %08X %08X %08X %08X %08X %08X %08X %08X", i,
+                            child, word(child), word(child + 4), word(child + 8),
+                            word(child + 12), word(child + 16), word(child + 20),
+                            word(child + 24), word(child + 28));
+      }
     }
   }
 }
