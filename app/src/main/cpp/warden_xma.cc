@@ -15,6 +15,16 @@
 // Xenia's XmaContextNew over FFmpeg's xmaframes codec (warden_xma_real.h); if FFmpeg
 // has no such decoder, the silent pass below - Xenia's XmaContextFake - stands in.
 //
+// Some titles never call the XMA exports past XMACreateContext: Dragon Age II's Wwise
+// links the console's XMA library statically and drives the hardware itself - it writes
+// the context's dwords (buffer pointers, valid bits) and kicks, locks and clears
+// contexts through the APU register window at 0x7FEA0000, as Xenia's XmaDecoder::
+// WriteRegister handles them. Here that window is plain guest memory, so a poller (as the
+// GPU's write pointer poller) takes each kick, lock and clear word, zeroes it and acts on
+// it, and the window's ContextArrayAddress and CurrentContextIndex hold what the library
+// reads. Without it no context was ever decoded, Wwise's voices starved, and in the first
+// battle its random sound pick found nothing playable and ran off its list (DA2 run1/12).
+//
 // Context layout: 16 big-endian dwords (Xenia's XMA_CONTEXT_DATA). Each field is a bit
 // range in one dword, counted from bit 0 of the byte-swapped value.
 
@@ -23,6 +33,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -83,6 +94,15 @@ constexpr uint32_t kBitsPerPacket = kBytesPerPacket * 8;
 constexpr uint32_t kBitsPerPacketHeader = 32;
 constexpr uint32_t kBytesPerBlock = 256;  // the output granule the context counts in
 
+// The APU register window (Xenia's xma_register_table.inc): register r at 0x7FEA0000 + 4r.
+constexpr uint32_t kRegisterWindow = 0x7FEA0000;
+constexpr uint32_t kRegContextArrayAddress = 0x600;
+constexpr uint32_t kRegCurrentContextIndex = 0x606;
+constexpr uint32_t kRegKick = 0x650;   // 10 words, a bit per context
+constexpr uint32_t kRegLock = 0x690;
+constexpr uint32_t kRegClear = 0x6A0;
+constexpr uint32_t kRegGroupWords = 10;
+
 uint32_t LoadWord(const uint8_t* host) {
   uint32_t value;
   std::memcpy(&value, host, sizeof(value));
@@ -127,6 +147,9 @@ std::condition_variable g_kick;
 bool g_kicked = false;
 
 std::atomic<uint64_t> g_passes{0};
+std::atomic<uint64_t> g_register_kicks{0};
+std::atomic<uint64_t> g_register_locks{0};
+std::atomic<uint64_t> g_register_clears{0};
 // Calls of each import since the last report: what the title's audio engine does
 // with the decoder, and whether it is polling for progress that never comes.
 constexpr const char* kCallNames[] = {
@@ -167,6 +190,8 @@ uint32_t ToPhysical(uint32_t guest) {
   return physical == UINT32_MAX ? guest : physical;
 }
 
+void StartRegisterPoller();
+
 bool EnsurePool() {
   static std::mutex mutex;
   std::lock_guard<std::mutex> lock(mutex);
@@ -181,7 +206,11 @@ bool EnsurePool() {
     return false;
   }
   std::memset(Base() + base, 0, size);
+  // The physical address the library subtracts to get a context's hardware id (physical
+  // memory is aliased at offset 0 here, so the pool's address is its physical address).
+  StoreWord(Base() + kRegisterWindow + 4 * kRegContextArrayAddress, base);
   g_pool.store(base, std::memory_order_release);
+  StartRegisterPoller();
   XELOGI("XMA: context pool of {} at {:08X}; the decoder is FFmpeg's xmaframes", kContextCount,
          base);
   return true;
@@ -309,6 +338,20 @@ void RunPass(uint32_t address, Slot& slot) {
 // The real decoder's pass when FFmpeg has one, the silent pass otherwise - as DAORecomp's
 // RunDecodePass. Caller holds slot.mutex.
 void RunDecodePass(uint32_t address, Slot& slot) {
+  // A title writing the context itself (no XMAInitializeContext/XMASetInputBuffer) leaves
+  // the slot's addresses stale: the context's physical pointers are the truth then.
+  {
+    const uint8_t* context = Base() + address;
+    const uint32_t dwords[3] = {kInputBuffer0PtrDword, kInputBuffer1PtrDword,
+                                kOutputBufferPtrDword};
+    uint32_t* guests[3] = {&slot.input_guest[0], &slot.input_guest[1], &slot.output_guest};
+    for (int i = 0; i < 3; ++i) {
+      const uint32_t physical = LoadWord(context + 4 * dwords[i]);
+      if (physical != ToPhysical(*guests[i])) {
+        *guests[i] = physical;
+      }
+    }
+  }
   if (!slot.real && !slot.real_tried) {
     slot.real_tried = true;
     slot.real = warden::xma::CreateRealDecoder(Base());
@@ -375,7 +418,9 @@ void DecoderMain() {
       }
       // g_packets counts the silent pass's packets only: the real decoder keeps its own.
       XELOGI("XMA: {} contexts allocated, {} passes ({} packets through the silent pass); "
-             "calls in the last 5 s:{}", allocated, g_passes.load(), g_packets.load(),
+             "register kicks {} locks {} clears {}; calls in the last 5 s:{}", allocated,
+             g_passes.load(), g_packets.load(), g_register_kicks.load(),
+             g_register_locks.load(), g_register_clears.load(),
              calls.empty() ? " none" : calls.c_str());
       // Each allocated context's state, when few enough to read.
       if (allocated && allocated <= 12) {
@@ -421,6 +466,94 @@ void Kick() {
     g_kicked = true;
   }
   g_kick.notify_one();
+}
+
+// Xenia's XmaContext::Clear: no valid buffers, offsets back to the start.
+void ClearContext(uint32_t index) {
+  Slot& slot = g_slots[index];
+  std::lock_guard<std::mutex> lock(slot.mutex);
+  slot.enabled.store(false, std::memory_order_release);
+  if (!slot.allocated) {
+    return;
+  }
+  uint8_t* context = Base() + SlotAddress(index);
+  SetBits(context, kInputBuffer0Valid, 0);
+  SetBits(context, kInputBuffer1Valid, 0);
+  SetBits(context, kOutputBufferValid, 0);
+  SetBits(context, kOutputBufferReadOffset, 0);
+  SetBits(context, kOutputBufferWriteOffset, 0);
+  SetBits(context, kInputBufferReadOffset, kBitsPerPacketHeader);
+  slot.pending_blocks = 0;
+  ResetDecoder(slot);
+}
+
+// One kick, lock or clear word of the register window, taken (zeroed) and acted on.
+void TakeRegisterGroup(uint32_t first_register, int kind) {
+  uint8_t* base = Base();
+  for (uint32_t group = 0; group < kRegGroupWords; ++group) {
+    auto* word = reinterpret_cast<uint32_t*>(base + kRegisterWindow + 4 * (first_register + group));
+    uint32_t value = __atomic_load_n(word, __ATOMIC_RELAXED);
+    if (!value) {
+      continue;
+    }
+    value = __builtin_bswap32(__atomic_exchange_n(word, 0u, __ATOMIC_ACQ_REL));
+    while (value) {
+      const uint32_t index = group * 32 + uint32_t(__builtin_ctz(value));
+      value &= value - 1;
+      if (index >= kContextCount) {
+        continue;
+      }
+      Slot& slot = g_slots[index];
+      if (kind == 0) {
+        const uint64_t n = g_register_kicks.fetch_add(1) + 1;
+        if (n <= 4) {
+          XELOGI("XMA: the title kicked context {} through the register window", index);
+        }
+        slot.enabled.store(true, std::memory_order_release);
+        RunIfEnabled(index);
+        Kick();
+      } else if (kind == 1) {
+        g_register_locks.fetch_add(1);
+        slot.enabled.store(false, std::memory_order_release);
+      } else {
+        g_register_clears.fetch_add(1);
+        ClearContext(index);
+      }
+    }
+  }
+}
+
+void RegisterPoller() {
+  uint32_t rotating = 0;
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::microseconds(warden::GuestSuspended() ? 50000 : 500));
+    uint8_t* base = Base();
+    if (!base) {
+      continue;
+    }
+    // Clears and locks before kicks: a title clearing then kicking in one go wants the
+    // fresh context decoded.
+    TakeRegisterGroup(kRegClear, 2);
+    TakeRegisterGroup(kRegLock, 1);
+    TakeRegisterGroup(kRegKick, 0);
+    // The context the hardware is "processing", rotating as Xenia's read does, so a lock
+    // waiting for its context to be out of the hardware never waits forever.
+    rotating = (rotating + 1) % kContextCount;
+    StoreWord(base + kRegisterWindow + 4 * kRegCurrentContextIndex, rotating);
+  }
+}
+
+void StartRegisterPoller() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    if (const char* off = std::getenv("WARDEN_XMA_REGISTER_POLL"); off && off[0] == '0') {
+      XELOGW("XMA: register window poller off (WARDEN_XMA_REGISTER_POLL=0)");
+      return;
+    }
+    std::thread(RegisterPoller).detach();
+    XELOGI("XMA: polling the APU register window at {:08X} for kicks, locks and clears",
+           kRegisterWindow);
+  });
 }
 
 // Runs fn on the context's bytes with its slot locked (when it is a pool context).

@@ -624,6 +624,7 @@ bool Memory::HandleAccessViolation(void* host_address, bool is_write) {
                           "is empty", called);
     }
     warden::LogGuestRegistersOnFault();
+    warden::LogGuestObjectsOnFault(virtual_membase_);
     // And who called whom to get here, which neither the host backtrace nor ctx.lr
     // can say reliably (RESUMING.md §7).
     warden::LogGuestCallChainOnFault(virtual_membase_);

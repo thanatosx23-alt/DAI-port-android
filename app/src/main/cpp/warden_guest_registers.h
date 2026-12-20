@@ -35,6 +35,12 @@ void LogGuestRegistersOnFault();
 // readable.
 void LogGuestCallChainOnFault(const void* membase);
 
+// The guest memory the faulting function's pointer registers point at (r3, r10, r11,
+// r30, r31, and the word r3 points to): 64 bytes of each, as big-endian words. For a
+// call through a bad object (DA2 run1/run2: obj->vtbl[1] = 0x9181FFF8), it shows what
+// the object actually held. Signal handler: reads the flat guest mapping and logs only.
+void LogGuestObjectsOnFault(const void* membase);
+
 }  // namespace warden
 
 #endif  // WARDEN_GUEST_REGISTERS_H_

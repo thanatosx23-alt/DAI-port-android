@@ -269,3 +269,50 @@ void LogGuestCallChainOnFault(const void* membase) {
 }
 
 }  // namespace warden
+
+namespace warden {
+
+void LogGuestObjectsOnFault(const void* membase) {
+  PPCContext* ctx = CurrentGuestContext();
+  if (!ctx || !membase) {
+    return;
+  }
+  const auto* base = static_cast<const uint8_t*>(membase);
+  auto word = [base](uint32_t address) {
+    uint32_t value;
+    std::memcpy(&value, base + address, 4);
+    return __builtin_bswap32(value);
+  };
+  // Guest memory is one flat mapping, readable everywhere; only the last page of the
+  // 4 GB and the first 64 KB are left alone, so a dump can never leave it.
+  auto plausible = [](uint32_t address) {
+    return address >= 0x00010000u && address < 0xFFFF0000u;
+  };
+  const uint32_t r3 = ctx->r3.u32;
+  struct Entry {
+    const char* name;
+    uint32_t address;
+  } entries[] = {
+      {"r3", r3},
+      {"[r3]", plausible(r3) ? word(r3 & ~3u) : 0},
+      {"r10", ctx->r10.u32},
+      {"r11", ctx->r11.u32},
+      {"r30", ctx->r30.u32},
+      {"r31", ctx->r31.u32},
+  };
+  for (const Entry& entry : entries) {
+    const uint32_t at = entry.address & ~3u;
+    if (!plausible(at)) {
+      continue;
+    }
+    for (uint32_t row = 0; row < 64; row += 32) {
+      __android_log_print(ANDROID_LOG_FATAL, "Warden",
+                          "  mem %s %08X: %08X %08X %08X %08X %08X %08X %08X %08X",
+                          entry.name, at + row, word(at + row), word(at + row + 4),
+                          word(at + row + 8), word(at + row + 12), word(at + row + 16),
+                          word(at + row + 20), word(at + row + 24), word(at + row + 28));
+    }
+  }
+}
+
+}  // namespace warden
