@@ -25,6 +25,7 @@
 #include <vulkan/vulkan.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -36,6 +37,7 @@
 #include <thread>
 #include <utility>
 
+#include "warden_affinity.h"
 #include "xenia/base/logging.h"
 
 namespace {
@@ -54,8 +56,24 @@ struct FenceWatch {
   std::thread thread;
 };
 
+// DAI_FENCE_SPIN=1 (a test): the command processor spins on the finished submission
+// instead of sleeping until this thread wakes it, and this thread stays on the
+// performance cores - each of Inquisition's ~10 readback waits a frame otherwise pays
+// two wake-ups (kernel -> this thread -> the waiter), possibly from an efficiency core.
+bool FenceSpin() {
+  static const bool on = [] {
+    const char* value = std::getenv("DAI_FENCE_SPIN");
+    return value && value[0] && std::strcmp(value, "0") != 0;
+  }();
+  return on;
+}
+
 void Run(FenceWatch* watch) {
   pthread_setname_np(pthread_self(), "GPU fences");
+  if (FenceSpin()) {
+    warden::Affinity::Get().PinCurrentThreadToPerformance();
+    XELOGI("GPU fences: waiters spin, the fence thread on the performance cores");
+  }
   std::unique_lock<std::mutex> lock(watch->mutex);
   for (;;) {
     watch->work.wait(lock, [watch] { return watch->stop || !watch->pending.empty(); });
@@ -136,6 +154,22 @@ extern "C" uint64_t warden_fence_watch_completed(void* handle, int* lost_out) {
 // Waits until the submission is finished; 0, or 1 if the device was lost.
 extern "C" int warden_fence_watch_await(void* handle, uint64_t submission) {
   auto* watch = static_cast<FenceWatch*>(handle);
+  if (FenceSpin()) {
+    // Up to ~100 ms of spinning, then the sleeping wait below.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    uint32_t spins = 0;
+    while (watch->completed.load(std::memory_order_acquire) < submission &&
+           !watch->lost.load(std::memory_order_acquire)) {
+      if ((++spins & 1023) == 0 && std::chrono::steady_clock::now() > until) {
+        break;
+      }
+      __asm__ volatile("yield");
+    }
+    if (watch->completed.load(std::memory_order_acquire) >= submission ||
+        watch->lost.load(std::memory_order_acquire)) {
+      return watch->lost.load(std::memory_order_acquire) ? 1 : 0;
+    }
+  }
   std::unique_lock<std::mutex> lock(watch->mutex);
   watch->done.wait(lock, [watch, submission] {
     return watch->completed.load(std::memory_order_acquire) >= submission ||
