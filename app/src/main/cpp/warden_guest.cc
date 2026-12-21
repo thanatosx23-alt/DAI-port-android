@@ -284,6 +284,7 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   if (!base) {
     return false;
   }
+  const bool block_given = block != 0;
   if (!block) {
     block = AllocateGuestThreadBlock();
     if (!block) {
@@ -294,7 +295,23 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   if (!thread_id) {
     thread_id = g_next_host_thread_id.fetch_add(4, std::memory_order_relaxed);
   }
+  // A block the creator handed out (ExCreateThread) may already say which hardware
+  // thread the title put the thread on: Frostbite creates its job threads suspended and
+  // calls KeSetAffinityThread before resuming them, which writes the PCR's current_cpu.
+  // FillThreadBlock clears the block, so that choice is kept across it - without this
+  // every job worker reads core 0 and shares core 0's per-core job data.
+  // WARDEN_KEEP_CURRENT_CPU=0 restores the old behaviour (a test switch).
+  const bool keep_cpu = block_given && [] {
+    const char* value = getenv("WARDEN_KEEP_CURRENT_CPU");
+    return !value || strcmp(value, "0") != 0;
+  }();
+  const uint8_t given_cpu = keep_cpu ? base[block + 0x10C] : 0;
   FillThreadBlock(base, block, stack_top, stack_size, thread_id, start_address);
+  if (given_cpu) {
+    base[block + 0x10C] = given_cpu;
+    XELOGI("guest thread {}: hardware thread {} kept from before it started",
+           name ? name : "?", given_cpu);
+  }
   t_pcr = block;
   t_kthread = block + kThreadBlockKThread;
   t_tls = block + kThreadBlockTls;
