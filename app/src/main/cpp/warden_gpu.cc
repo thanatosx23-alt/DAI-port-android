@@ -1094,6 +1094,9 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // Gavin 2026-12-21: Haven held 6-9 fps with it instead of 4-5. =0 or another mode
     // in files/env-overrides changes it.
     setenv("WARDEN_HOST_AFFINITY", "spare-prime", 0);
+    // Readback waits spin instead of sleeping (warden_fence_watch.cc): Gavin 2026-12-21,
+    // "definitely faster", and the stutter approaching East Road gone.
+    setenv("DAI_FENCE_SPIN", "1", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
            getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),

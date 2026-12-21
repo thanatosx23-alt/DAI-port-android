@@ -60,23 +60,24 @@ struct FenceWatch {
 // instead of sleeping until this thread wakes it, and this thread stays on the
 // performance cores - each of Inquisition's ~10 readback waits a frame otherwise pays
 // two wake-ups (kernel -> this thread -> the waiter), possibly from an efficiency core.
+// Read on each call: the first timeline's thread starts before the title's GPU
+// defaults are set (warden_gpu.cc sets it for Inquisition).
 bool FenceSpin() {
-  static const bool on = [] {
-    const char* value = std::getenv("DAI_FENCE_SPIN");
-    return value && value[0] && std::strcmp(value, "0") != 0;
-  }();
-  return on;
+  const char* value = std::getenv("DAI_FENCE_SPIN");
+  return value && value[0] && std::strcmp(value, "0") != 0;
 }
 
 void Run(FenceWatch* watch) {
   pthread_setname_np(pthread_self(), "GPU fences");
-  if (FenceSpin()) {
-    warden::Affinity::Get().PinCurrentThreadToPerformance();
-    XELOGI("GPU fences: waiters spin, the fence thread on the performance cores");
-  }
+  bool pinned = false;
   std::unique_lock<std::mutex> lock(watch->mutex);
   for (;;) {
     watch->work.wait(lock, [watch] { return watch->stop || !watch->pending.empty(); });
+    if (!pinned && FenceSpin()) {
+      pinned = true;
+      warden::Affinity::Get().PinCurrentThreadToPerformance();
+      XELOGI("GPU fences: waiters spin, the fence thread on the performance cores");
+    }
     if (watch->pending.empty()) {
       return;  // Stopping, and every fence pushed has been waited for.
     }
