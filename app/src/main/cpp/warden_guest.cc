@@ -37,6 +37,7 @@
 #include "ppc_recomp_shared.h"
 #include "warden_game_library.h"
 #include "warden_affinity.h"
+#include "warden_profiler.h"
 #include "warden_guest_heap.h"
 #include "warden_guest_info.h"
 #include "warden_suspend.h"
@@ -512,6 +513,7 @@ void CallEntryPoint(uint32_t entry_point, xe::Memory& memory) {
     return;
   }
   RegisterTitleThread();  // BUG-119: a suspension can hold it if it spins
+  StartThreadProfiler();  // DAI_PROFILE (a diagnostic): the main thread's hot functions
   PPCContext* ctx = CurrentGuestContext();
   if (!ctx) {
     XELOGE("no guest context after attaching");
