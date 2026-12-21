@@ -31,6 +31,7 @@
 #include <thread>
 
 #include "ppc_recomp_shared.h"
+#include "warden_affinity.h"
 #include "warden_crypt.h"
 #include "warden_guest_registers.h"
 #include "warden_threads.h"
@@ -123,8 +124,34 @@ void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
     const char* value = getenv("WARDEN_HOST_AFFINITY");
     return value && strcmp(value, "one") == 0;
   }();
+  // WARDEN_HOST_AFFINITY=spare-prime: threads the title put on console hardware
+  // threads 1-5 (Frostbite's job workers, among them DAI's spinning job manager) are
+  // kept on the performance cluster without the prime core, which is left to the
+  // threads on hardware thread 0 - the game's main thread - that otherwise lose it to
+  // a spinning worker and run on a slower core.
+  static const bool spare_prime = [] {
+    const char* value = getenv("WARDEN_HOST_AFFINITY");
+    return value && strcmp(value, "spare-prime") == 0;
+  }();
   cpu_set_t set;
   CPU_ZERO(&set);
+  if (spare_prime) {
+    if (hardware_thread == 0) {
+      return;  // keeps the guest thread pinning (prime + performance)
+    }
+    const std::vector<int>& cores = Affinity::Get().PerformanceCores();
+    if (cores.empty()) {
+      return;
+    }
+    for (int core : cores) {
+      CPU_SET(core, &set);
+    }
+    const int result = sched_setaffinity(pid_t(tid), sizeof set, &set);
+    XELOGI("affinity: guest thread {:08X} (host {}, hardware thread {}) kept off the prime "
+           "core{}",
+           kthread, tid, hardware_thread, result == 0 ? "" : " - refused");
+    return;
+  }
   if (one) {
     CPU_SET(int(cpus > 1 ? cpus - 1 : 0), &set);
   } else {

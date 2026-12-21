@@ -26,6 +26,8 @@
 
 #include <android/data_space.h>
 #include <android/native_window.h>
+#include <dlfcn.h>
+#include <unwind.h>
 #include <linux/futex.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -105,8 +107,96 @@ extern "C" void warden_gpu_submit_note(double milliseconds) {
 extern "C" void warden_gpu_present_note(double milliseconds) {
   AddTime(g_gpu_presents, g_gpu_present_ms, g_gpu_present_max_ms, milliseconds);
 }
+// DAI_GPU_WAIT_SITES=1 (a diagnostic): each host wait for the GPU is charged to the
+// code that waited - the first return addresses above the wait, as offsets in the
+// library that holds them - and the status line lists the costliest, for working out
+// which readback, query or flush makes the command processor stand still each frame.
+namespace {
+struct WaitSite {
+  std::array<uintptr_t, 4> pcs{};
+  uint32_t count = 0;
+  double ms = 0.0;
+};
+std::mutex g_wait_sites_mutex;
+std::vector<WaitSite> g_wait_sites;
+struct WaitUnwind {
+  std::array<uintptr_t, 6> pcs{};
+  int depth = 0;
+};
+_Unwind_Reason_Code WaitUnwindStep(struct _Unwind_Context* context, void* argument) {
+  auto* unwind = static_cast<WaitUnwind*>(argument);
+  if (unwind->depth >= int(unwind->pcs.size())) {
+    return _URC_END_OF_STACK;
+  }
+  unwind->pcs[unwind->depth++] = _Unwind_GetIP(context);
+  return _URC_NO_REASON;
+}
+bool WaitSitesOn() {
+  static const bool on = [] {
+    const char* value = getenv("DAI_GPU_WAIT_SITES");
+    return value && value[0] && strcmp(value, "0") != 0;
+  }();
+  return on;
+}
+void NoteWaitSite(double milliseconds) {
+  WaitUnwind unwind;
+  _Unwind_Backtrace(WaitUnwindStep, &unwind);
+  WaitSite key;
+  // Frame 0 is this function, 1 the wait note: the waiter starts at 2.
+  for (int i = 0; i < 4 && i + 2 < unwind.depth; ++i) {
+    key.pcs[i] = unwind.pcs[i + 2];
+  }
+  std::lock_guard<std::mutex> lock(g_wait_sites_mutex);
+  for (WaitSite& site : g_wait_sites) {
+    if (site.pcs == key.pcs) {
+      ++site.count;
+      site.ms += milliseconds;
+      return;
+    }
+  }
+  if (g_wait_sites.size() < 64) {
+    key.count = 1;
+    key.ms = milliseconds;
+    g_wait_sites.push_back(key);
+  }
+}
+std::string FormatWaitPc(uintptr_t pc) {
+  if (!pc) {
+    return "-";
+  }
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fbase) {
+    const char* file = info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
+    return fmt::format("{}+{:X}", file ? file + 1 : (info.dli_fname ? info.dli_fname : "?"),
+                       pc - reinterpret_cast<uintptr_t>(info.dli_fbase));
+  }
+  return fmt::format("{:X}", pc);
+}
+std::string TakeWaitSites() {
+  std::vector<WaitSite> sites;
+  {
+    std::lock_guard<std::mutex> lock(g_wait_sites_mutex);
+    sites.swap(g_wait_sites);
+  }
+  std::sort(sites.begin(), sites.end(),
+            [](const WaitSite& a, const WaitSite& b) { return a.ms > b.ms; });
+  std::string out;
+  for (size_t i = 0; i < sites.size() && i < 8; ++i) {
+    out += fmt::format("{}[{} waits {:.1f} ms:", out.empty() ? "" : " ", sites[i].count,
+                       sites[i].ms);
+    for (uintptr_t pc : sites[i].pcs) {
+      out += " " + FormatWaitPc(pc);
+    }
+    out += "]";
+  }
+  return out;
+}
+}  // namespace
 extern "C" void warden_gpu_wait_note(double milliseconds) {
   g_gpu_waits.fetch_add(1, std::memory_order_relaxed);
+  if (WaitSitesOn()) {
+    NoteWaitSite(milliseconds);
+  }
   double total = g_gpu_wait_ms.load(std::memory_order_relaxed);
   while (!g_gpu_wait_ms.compare_exchange_weak(total, total + milliseconds)) {
   }
@@ -497,6 +587,12 @@ void StatusLoop() {
       line += fmt::format("; GPU waits {} for {:.1f} ms (longest {:.1f})",
                           g_gpu_waits.exchange(0), g_gpu_wait_ms.exchange(0.0),
                           g_gpu_wait_max_ms.exchange(0.0));
+      if (WaitSitesOn()) {
+        const std::string sites = TakeWaitSites();
+        if (!sites.empty()) {
+          XELOGI("GPU wait sites, the last tick: {}", sites);
+        }
+      }
       line += fmt::format("; passes {}, barriers {} ({} image, {} buffer)",
                           g_gpu_passes.exchange(0), g_gpu_barriers.exchange(0),
                           g_gpu_image_barriers.exchange(0), g_gpu_buffer_barriers.exchange(0));
