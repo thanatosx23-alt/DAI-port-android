@@ -45,8 +45,12 @@ OUT = ROOT / "build" / "device-toolchain"
 WINSYSROOT = ROOT / "toolchain" / "winsysroot"
 SDK = Path(os.environ.get("ANDROID_HOME", Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk"))
 NDK = Path(os.environ.get("ANDROID_NDK_HOME", SDK / "ndk" / "28.2.13676358"))
-CMAKE = SDK / "cmake" / "3.31.6" / "bin" / "cmake.exe"
-NINJA = SDK / "cmake" / "3.31.6" / "bin" / "ninja.exe"
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+CMAKE = SDK / "cmake" / "3.31.6" / "bin" / ("cmake" + EXE)
+NINJA = SDK / "cmake" / "3.31.6" / "bin" / ("ninja" + EXE)
+STRIP = NDK / "toolchains" / "llvm" / "prebuilt" / (
+    "windows-x86_64" if WINDOWS else "linux-x86_64") / "bin" / ("llvm-strip" + EXE)
 API = 33
 
 # Tools LLVM's multicall driver takes in by default; only clang and lld are wanted.
@@ -101,12 +105,28 @@ def fetch(check):
 
 def host_tools(check, jobs):
     print("2. LLVM's tablegen tools, for this computer")
-    exes = [HOST_BUILD / "bin" / (t + ".exe") for t in TABLEGENS]
+    exes = [HOST_BUILD / "bin" / (t + EXE) for t in TABLEGENS]
     if all(e.is_file() for e in exes):
         say("OK", "build/llvm-host/bin: " + ", ".join(TABLEGENS))
         return
     if check:
         say("TODO", "build/llvm-host")
+        return
+    if not WINDOWS:
+        # A Linux computer builds the tablegen tools with its own compiler.
+        if not (HOST_BUILD / "build.ninja").is_file():
+            run([CMAKE, "-G", "Ninja", "-S", LLVM_SRC / "llvm", "-B", HOST_BUILD, "-Wno-dev",
+                 "-DCMAKE_MAKE_PROGRAM=" + NINJA.as_posix(),
+                 "-DCMAKE_BUILD_TYPE=Release",
+                 "-DLLVM_ENABLE_PROJECTS=clang",
+                 "-DLLVM_TARGETS_TO_BUILD=AArch64",
+                 "-DLLVM_INCLUDE_TESTS=OFF", "-DLLVM_INCLUDE_EXAMPLES=OFF",
+                 "-DLLVM_INCLUDE_BENCHMARKS=OFF", "-DLLVM_INCLUDE_DOCS=OFF",
+                 "-DCLANG_INCLUDE_TESTS=OFF", "-DCLANG_INCLUDE_DOCS=OFF",
+                 "-DLLVM_ENABLE_ZLIB=OFF", "-DLLVM_ENABLE_ZSTD=OFF",
+                 "-DLLVM_ENABLE_LIBXML2=OFF", "-DLLVM_ENABLE_BINDINGS=OFF"])
+        run([NINJA, "-C", HOST_BUILD, "-j", str(jobs)] + TABLEGENS)
+        say("OK", "built")
         return
     llvm_bin = Path("C:/Program Files/LLVM/bin")
     if not (llvm_bin / "clang-cl.exe").is_file():
@@ -195,7 +215,7 @@ def stage(check):
     if OUT.exists():
         shutil.rmtree(OUT)
     (OUT / "bin").mkdir(parents=True)
-    strip = NDK / "toolchains" / "llvm" / "prebuilt" / "windows-x86_64" / "bin" / "llvm-strip.exe"
+    strip = STRIP
     run([strip, "--strip-all", "-o", out_driver, ANDROID_BUILD / "bin" / "llvm"])
     shutil.copytree(ANDROID_BUILD / "lib" / "clang" / "19" / "include",
                     OUT / "lib" / "clang" / "19" / "include")
@@ -237,7 +257,7 @@ def recompiler(check, jobs):
              "-DCMAKE_C_FLAGS=" + flags, "-DCMAKE_CXX_FLAGS=" + flags])
     run([NINJA, "-C", build, "-j", str(jobs), "XenonRecomp"])
     (OUT / "bin").mkdir(parents=True, exist_ok=True)
-    strip = NDK / "toolchains" / "llvm" / "prebuilt" / "windows-x86_64" / "bin" / "llvm-strip.exe"
+    strip = STRIP
     run([strip, "--strip-all", "-o", out, built])
     say("OK", "bin/xenonrecomp %.1f MB" % (out.stat().st_size / 1e6))
 

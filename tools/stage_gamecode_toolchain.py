@@ -42,7 +42,8 @@ TOOLCHAIN = ROOT / "build" / "device-toolchain"
 STAGE = ROOT / "build" / "gamecode-stage"
 SDK = Path(os.environ.get("ANDROID_HOME", Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk"))
 NDK = Path(os.environ.get("ANDROID_NDK_HOME", SDK / "ndk" / "28.2.13676358"))
-PREBUILT = NDK / "toolchains" / "llvm" / "prebuilt" / "windows-x86_64"
+PREBUILT = NDK / "toolchains" / "llvm" / "prebuilt" / (
+    "windows-x86_64" if os.name == "nt" else "linux-x86_64")
 SYSROOT = PREBUILT / "sysroot"
 API = 33
 XENON = ROOT / "third_party" / "XenonRecomp"
@@ -77,12 +78,34 @@ def entries():
     tree("simde/", XENON / "thirdparty" / "simde", suffixes={".h"}, skip={"test", ".git"})
     found.append(("xenonrecomp/ppc_context.h", XENON / "XenonUtils" / "ppc_context.h"))
     for name in ["DAO_tu6.toml", "DAO_tu6_switch_tables.toml"]:
-        found.append(("daorecomp/" + name, DAO / "config" / name))
+        if (DAO / "config" / name).is_file():
+            found.append(("daorecomp/" + name, DAO / "config" / name))
     missing = [str(source) for _, source in found if not source.is_file()]
     if missing:
         raise SystemExit("missing: %s\n(tools/bootstrap.py, then tools/build_device_toolchain.py)"
                          % ", ".join(missing[:5]))
     return sorted(found)
+
+
+# DA2 Mobile: Dragon Age II's configuration (function bounds, switch tables, the expected
+# translation's SHA-256s - addresses and hashes, none of the game) for GameCode's
+# makeDragonAge2, from docs/data/da2-recomp/ into assets/gamecode/da2/.
+DA2_RECIPE = ROOT / "docs" / "data" / "da2-recomp"
+DA2_FILES = ["da2.json", "default.toml", "default_switch_tables.toml"]
+
+
+def stage_da2():
+    out = STAGE / "assets" / "gamecode" / "da2"
+    if not all((DA2_RECIPE / name).is_file() for name in DA2_FILES):
+        if out.exists():
+            shutil.rmtree(out)
+        print("no Dragon Age II recipe in %s: the APK cannot make its code"
+              % DA2_RECIPE.relative_to(ROOT))
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    for name in DA2_FILES:
+        shutil.copy2(DA2_RECIPE / name, out / name)
+    print("staged Dragon Age II's recipe (%s)" % ", ".join(DA2_FILES))
 
 
 def main():
@@ -101,6 +124,8 @@ def main():
     version_path = STAGE / "assets" / "gamecode" / "toolchain.version"
     if version_path.is_file() and version_path.read_text().strip() == version and zip_path.is_file():
         print("staged already: toolchain %s (%d files)" % (version, len(files)))
+        if not args.check:
+            stage_da2()
         return 0
     if args.check:
         print("to stage: toolchain %s (%d files)" % (version, len(files)))
@@ -122,6 +147,7 @@ def main():
         archive.writestr(info, version + "\n")
     part.replace(zip_path)
     version_path.write_text(version + "\n", encoding="utf-8")
+    stage_da2()
     print("staged toolchain %s: %d files, %.1f MB zipped; libllvm.so %.1f MB, "
           "libxenonrecomp.so %.1f MB" % (version, len(files), zip_path.stat().st_size / 1e6,
                                          (libs / "libllvm.so").stat().st_size / 1e6,

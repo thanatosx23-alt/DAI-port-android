@@ -188,6 +188,10 @@ final class GameCode {
      * the library linked and put in place, read-only, with what it was made from.
      */
     static void make(Context context, Progress progress) throws Failure {
+        if (GameData.isInquisition(context)) {
+            makeDragonAge2(context, progress);
+            return;
+        }
         GameData.TitleUpdate update = GameData.titleUpdate(context);
         if (update == null || update.number < 6) {
             throw new Failure("No title update in place: choose the Ultimate Edition's disc 2,"
@@ -336,6 +340,210 @@ final class GameCode {
         } catch (Exception e) {
             Log.e(TAG, "making the game's code failed", e);
             throw new Failure("Making the game's code failed: " + e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------ Dragon Age II
+
+    /** Whether this APK can make Dragon Age II's code here (compiler and recipe in it). */
+    static boolean canMakeDragonAge2(Context context) {
+        String libraryDir = context.getApplicationInfo().nativeLibraryDir;
+        if (!new File(libraryDir, "libllvm.so").canExecute()
+                || !new File(libraryDir, "libxenonrecomp.so").canExecute()) {
+            return false;
+        }
+        try (InputStream in = context.getAssets().open("gamecode/da2/da2.json")) {
+            return in.read() >= 0;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * DA2 Mobile: Dragon Age II's code (libda2game.so) made here from the player's own
+     * default.xex, as tools/dai/recomp_setup.py and tools/dai/build_gamecode.py make it on
+     * a computer: XenonRecomp with the configuration in assets/gamecode/da2/ (function
+     * bounds and switch tables - addresses, no game code), the translation checked file
+     * by file against the computer's, every file compiled with the runtime's hooks.h, a
+     * shim naming the title, and the library linked against the app's libwarden.so.
+     * No title update: Dragon Age II has none on the disc.
+     */
+    private static void makeDragonAge2(Context context, Progress progress) throws Failure {
+        File base = dir(context);
+        File work = new File(base, "work-da2");
+        File toolchain = new File(base, "toolchain");
+        String libraryDir = context.getApplicationInfo().nativeLibraryDir;
+        File llvm = new File(libraryDir, "libllvm.so");
+        File xenonrecomp = new File(libraryDir, "libxenonrecomp.so");
+        if (!canMakeDragonAge2(context)) {
+            throw new Failure("This build of the app cannot make Dragon Age II's code (no"
+                    + " compiler or recipe in it).");
+        }
+        try {
+            JSONObject da2;
+            try (InputStream in = context.getAssets().open("gamecode/da2/da2.json")) {
+                da2 = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+            }
+            progress.report(Progress.MAKING, 0, 1, "Unpacking the compiler's files");
+            unpackToolchain(context, toolchain);
+
+            progress.report(Progress.MAKING, 0, 1, "Checking the disc's executable");
+            File config = new File(work, "config");
+            File source = new File(work, "src");
+            File objects = new File(work, "obj");
+            File logs = new File(work, "log");
+            for (File folder : new File[] {config, source, objects, logs}) {
+                mkdirs(folder);
+            }
+            File xex = new File(GameData.destination(context), "default.xex");
+            if (!xex.isFile() || !da2.getString("xex_sha1").equals(digest("SHA-1", xex))) {
+                throw new Failure("The disc's default.xex is not the supported one (Dragon"
+                        + " Age II, title 4541090B, media " + da2.optString("media") + ").");
+            }
+
+            progress.report(Progress.MAKING, 0, 1, "Translating the game's program");
+            File toml = new File(config, "default.toml");
+            writeText(toml, redirectTo(readAsset(context, "gamecode/da2/default.toml"),
+                    xex.getAbsolutePath()));
+            writeText(new File(config, "default_switch_tables.toml"),
+                    readAsset(context, "gamecode/da2/default_switch_tables.toml"));
+            JSONObject expected = da2.getJSONObject("sources");
+            if (!translated(source, expected)) {
+                run(Arrays.asList(xenonrecomp.getAbsolutePath(), toml.getAbsolutePath(),
+                        new File(toolchain, "xenonrecomp/ppc_context.h").getAbsolutePath(),
+                        da2.optString("prefix", "default")), config,
+                        new File(logs, "xenonrecomp.txt"));
+                progress.report(Progress.MAKING, 0, 1, "Checking the translation");
+                for (Iterator<String> names = expected.keys(); names.hasNext(); ) {
+                    String name = names.next();
+                    File file = new File(source, name);
+                    if (!file.isFile() || !expected.getString(name).equals(
+                            digest("SHA-256", file))) {
+                        throw new Failure("The translation of the game's program differs from"
+                                + " the expected (" + name + ").");
+                    }
+                }
+            }
+
+            JSONObject recipe = recipe(context);
+            File hooks = new File(work, "hooks.h");
+            copyAsset(context, "gamecode/hooks.h", hooks);
+            File shim = new File(work, "da2_shim.cpp");
+            writeText(shim, "// Made by the app (GameCode.makeDragonAge2), as"
+                    + " tools/dai/build_gamecode.py's shim.\n"
+                    + "#include <cstdint>\n"
+                    + "extern \"C\" __attribute__((visibility(\"default\"))) const char"
+                    + " warden_gamecode_abi[] = \"" + recipe.getString("abi") + "\";\n"
+                    + "extern \"C\" __attribute__((visibility(\"default\"))) const char"
+                    + " warden_gamecode_title[] = \"DA2\";\n"
+                    + "extern \"C\" __attribute__((visibility(\"default\"))) const uint64_t"
+                    + " warden_gamecode_config[4] = {\n"
+                    + "    PPC_IMAGE_BASE, PPC_IMAGE_SIZE, PPC_CODE_BASE, PPC_CODE_SIZE};\n");
+            List<File> units = new ArrayList<>();
+            File[] generated = source.listFiles((folder, name) -> name.endsWith(".cpp"));
+            if (generated != null) {
+                units.addAll(Arrays.asList(generated));
+            }
+            // The biggest first, so the longest compiles start at once.
+            units.sort((a, b) -> Long.compare(b.length(), a.length()));
+            units.add(shim);
+            compile(units, objects, logs, llvm, recipe.getJSONArray("compile"), toolchain,
+                    source, hooks, progress);
+
+            progress.report(Progress.MAKING, units.size(), units.size(), "Linking the game's code");
+            File library = GameData.inquisitionCode(context);
+            mkdirs(library.getParentFile());
+            File part = new File(library.getPath() + ".part");
+            if (part.exists() && !part.delete()) {
+                throw new Failure("Could not replace " + part);
+            }
+            List<String> command = new ArrayList<>();
+            command.add(llvm.getAbsolutePath());
+            command.add("ld.lld");
+            JSONArray link = recipe.getJSONArray("link");
+            File lib = new File(toolchain, "lib");
+            for (int i = 0; i < link.length(); i++) {
+                String argument = link.getString(i);
+                if (argument.equals("{objects}")) {
+                    for (File unit : units) {
+                        command.add(objectOf(objects, unit).getAbsolutePath());
+                    }
+                    continue;
+                }
+                if (argument.equals("libdaogame.so")) {
+                    argument = "libda2game.so";  // the soname
+                }
+                command.add(argument
+                        .replace("{sysroot}", new File(toolchain, "sysroot").getAbsolutePath())
+                        .replace("{lib}", lib.getAbsolutePath())
+                        .replace("{output}", part.getAbsolutePath())
+                        .replace("{libwarden}", new File(libraryDir, "libwarden.so").getAbsolutePath())
+                        .replace("{builtins}", new File(lib,
+                                "libclang_rt.builtins-aarch64-android.a").getAbsolutePath())
+                        .replace("{unwind}", new File(lib, "libunwind.a").getAbsolutePath()));
+                if (argument.equals("{libwarden}")) {
+                    // The app's C++ library, as the computer's build links it.
+                    File cxx = new File(libraryDir, "libc++_shared.so");
+                    if (cxx.isFile()) {
+                        command.add(cxx.getAbsolutePath());
+                    }
+                }
+            }
+            run(command, work, new File(logs, "link.txt"));
+            if (library.exists()) {
+                library.setWritable(true);
+            }
+            if (library.exists() && !library.delete()) {
+                throw new Failure("Could not replace the game's code in place.");
+            }
+            if (!part.renameTo(library)) {
+                throw new Failure("Could not put the game's code in place.");
+            }
+            library.setReadOnly();
+            // A copy from a computer in the shared folder would be copied over this one
+            // (GameData.prepareInquisition): kept, under another name.
+            File computer = new File(context.getExternalFilesDir(null), "gamecode/libda2game.so");
+            if (computer.isFile()) {
+                computer.renameTo(new File(computer.getPath() + ".computer"));
+            }
+            JSONObject made = new JSONObject();
+            made.put("abi", recipe.getString("abi"));
+            made.put("title", "DA2");
+            made.put("made", "device");
+            made.put("time", System.currentTimeMillis());
+            writeText(new File(base, "manifest-da2.json"), made.toString(1) + "\n");
+            deleteTree(work);
+            progress.report(Progress.DONE, units.size(), units.size(),
+                    "Dragon Age II's code is made");
+            Log.i(TAG, "made " + library + " (Dragon Age II)");
+        } catch (Failure failure) {
+            throw failure;
+        } catch (Exception e) {
+            Log.e(TAG, "making Dragon Age II's code failed", e);
+            throw new Failure("Making the game's code failed: " + e.getMessage());
+        }
+    }
+
+    /** The configuration's TOML with the player's executable and the work folder's output. */
+    private static String redirectTo(String toml, String xex) {
+        StringBuilder out = new StringBuilder();
+        for (String line : toml.split("\n", -1)) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("file_path") && trimmed.contains("=")) {
+                line = "file_path = \"" + xex.replace("\\", "/") + "\"";
+            } else if (trimmed.startsWith("out_directory_path") && trimmed.contains("=")) {
+                line = "out_directory_path = \"../src\"";
+            } else if (trimmed.startsWith("switch_table_file_path") && trimmed.contains("=")) {
+                line = "switch_table_file_path = \"default_switch_tables.toml\"";
+            }
+            out.append(line).append('\n');
+        }
+        return out.substring(0, out.length() - 1);
+    }
+
+    private static String readAsset(Context context, String asset) throws IOException {
+        try (InputStream in = context.getAssets().open(asset)) {
+            return new String(readAll(in), StandardCharsets.UTF_8);
         }
     }
 

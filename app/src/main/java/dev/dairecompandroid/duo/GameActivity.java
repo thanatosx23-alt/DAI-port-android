@@ -1034,18 +1034,40 @@ public final class GameActivity extends Activity {
         }
         state.ready = extracted && usableUpdate && codeReady;
         if (GameData.isInquisition(this)) {
-            // Phase 3: copied from a computer - ready once the game code is in.
+            // Phase 3: copied from a computer - ready once the game code is in - or, in an
+            // APK with the compiler in it, made here from the disc's default.xex.
             boolean code = GameData.inquisitionCode(this).isFile();
-            state.canBuild = false;
+            boolean canMake = GameCode.canMakeDragonAge2(this);
+            state.canBuild = canMake && !code && !codeRunning && !codeStarting && !filesBusy;
             state.imageValue = "Copied";
             state.imageDetail = "Dragon Age II's files, copied into the app's folder"
                     + " from a computer.";
             state.updateValue = "Not needed";
             state.updateDetail = "Dragon Age II needs no title update.";
             state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
-            state.buildDetail = code ? "The game's code (libda2game.so), built on a computer."
+            state.buildDetail = code ? "The game's code (libda2game.so) is in place."
                     : "Copy libda2game.so (tools/dai/build_gamecode.py --title da2) into the app's folder,"
                     + " files/gamecode/, then open the app again.";
+            if (!code && canMake) {
+                if (codeRunning || codeStarting) {
+                    long done = making != null && codeRunning ? Long.parseLong(making[1]) : 0;
+                    long total = making != null && codeRunning ? Long.parseLong(making[2]) : 1;
+                    state.buildValue = "building " + (total > 0 ? done * 100 / total : 0) + "%";
+                    state.buildDetail = "Making Dragon Age II's code from your disc, for this"
+                            + " device - once, about half an hour"
+                            + (making != null && codeRunning ? ": " + making[3].trim() : "")
+                            + ". You can put the app away meanwhile; keep the device charging.";
+                } else if (codeFailed) {
+                    state.buildValue = "failed";
+                    state.buildDetail = (making != null ? making[3].trim()
+                            : "The game's code could not be made.") + " Choose Build to try again.";
+                } else {
+                    state.buildValue = "Start";
+                    state.buildDetail = "Makes Dragon Age II's code from your disc's"
+                            + " default.xex, for this device - once, about half an hour."
+                            + " Keep the device charging.";
+                }
+            }
             state.ready = extracted && code && !inquisitionPreparing;
             state.launchDetail = state.ready ? "Starts Dragon Age II."
                     : "Once the game's code is in (Build, below).";
@@ -1686,7 +1708,19 @@ public final class GameActivity extends Activity {
      */
     private void startBuild() {
         GameData.TitleUpdate update = titleUpdate;
-        if (update == null || update.number < 6 || GameCode.running(this)) {
+        boolean dragonAge2 = GameData.isInquisition(this) && GameCode.canMakeDragonAge2(this);
+        if (GameCode.running(this)
+                || (!dragonAge2 && (update == null || update.number < 6))) {
+            return;
+        }
+        if (dragonAge2) {
+            gameCodeStarted = System.currentTimeMillis();
+            Log.i(TAG, "launch: making Dragon Age II's code");
+            GameCodeService.start(this);
+            pollGameCode();
+            if (preLaunch) {
+                optionsPanel.setLaunchState(launchState());
+            }
             return;
         }
         gameCodeStarted = System.currentTimeMillis();
