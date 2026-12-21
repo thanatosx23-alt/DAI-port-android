@@ -1097,6 +1097,10 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // Readback waits spin instead of sleeping (warden_fence_watch.cc): Gavin 2026-12-21,
     // "definitely faster", and the stutter approaching East Road gone.
     setenv("DAI_FENCE_SPIN", "1", 0);
+    // The GPU given the work so far every 200 draws (assemble_runtime.py), so it runs
+    // while the frame is still recorded: Gavin 2026-12-21 "big improvement", East Road
+    // frames ~110 -> ~90-100 ms, readback waits 2.8 -> 1.7 s in 5 s.
+    setenv("DAI_SUBMIT_EVERY_DRAWS", "200", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
            getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
