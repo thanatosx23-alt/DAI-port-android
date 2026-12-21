@@ -106,7 +106,7 @@ void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
   // Read on every call, not once: the boot thread attaches before the GPU's setup sets
   // the title's defaults (warden_gpu.cc), and a value cached then would never change.
   const char* mode = getenv("WARDEN_HOST_AFFINITY");
-  if (!mode) {
+  if (!mode || strcmp(mode, "0") == 0) {
     return;
   }
   long tid = 0;
