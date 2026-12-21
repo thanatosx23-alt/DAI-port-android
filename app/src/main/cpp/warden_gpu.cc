@@ -1089,6 +1089,11 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // with it the Inquisitor's face, which the game bakes on the GPU, came out as
     // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
     setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
+    // The prime core left to the game's main thread: Frostbite's job workers (console
+    // hardware threads 1-5) kept on the other performance cores (warden_imports_misc.cc).
+    // Gavin 2026-12-21: Haven held 6-9 fps with it instead of 4-5. =0 or another mode
+    // in files/env-overrides changes it.
+    setenv("WARDEN_HOST_AFFINITY", "spare-prime", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
            getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
