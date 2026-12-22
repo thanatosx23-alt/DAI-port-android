@@ -1217,7 +1217,9 @@ final class OptionsPanel {
         rows[IMAGE_ROW].setVisibility(visibility);
         rows[UPDATE_ROW].setVisibility(visibility);
         rows[LOSSLESS_ROW].setVisibility(visibility);
-        rows[ULTIMATE_ROW].setVisibility(View.GONE);
+        // DA2 Mobile: the row installs Dragon Age II's DLC packages.
+        rows[ULTIMATE_ROW].setVisibility(show && GameData.isDragonAge2App(context)
+                ? View.VISIBLE : View.GONE);
         rows[RESTORE_ROW].setVisibility(visibility);
         rows[MODS_ROW].setVisibility(visibility);
         launchRule.setVisibility(visibility);
