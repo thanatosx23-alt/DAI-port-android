@@ -273,7 +273,10 @@ std::string Install(int fd, const std::string& content_dir,
   char magic[4] = {};
   if (size >= 4 && read_fd(0, magic, 4) && IsPackageMagic(magic)) {
     g_total = size;
-    InstallPackage(read_fd, size, "The package", title_id, content_dir, false, "", outcome);
+    // A package of its own: Dragon Age II's title update is taken from one (Origins' only
+    // from inside disc 2's image).
+    InstallPackage(read_fd, size, "The package", title_id, content_dir, false,
+                   title_id == kDragonAge2TitleId ? title_update_path : std::string(), outcome);
     g_done = size;
   } else {
     // A disc image: every Live package in it (Ultimate Edition's disc 2).
