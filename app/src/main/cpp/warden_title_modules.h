@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "warden_modules.h"
 #include "warden_title.h"
@@ -25,6 +26,11 @@ namespace warden::title_modules {
 // when a module's layout does not fit beside the others, or the executable's call table
 // is not where the game's code puts it (warden::game::ImageBase() + ImageSize()).
 bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string* detail);
+
+// The executable as loaded when a title update patched it (warden_boot.cc): Register then
+// reads default.xex's layout and identity from these bytes, not the disc's file - the
+// update moves the image's end and so the call table, and changes its version.
+void SetPatchedExecutable(std::vector<uint8_t> bytes);
 
 // Writes a module's translated functions into its call table: the executable's is
 // written by BuildFunctionTable (warden_guest.cc); each DLL's code, once Phase 1 makes

@@ -159,7 +159,10 @@ std::string DescribeRaise(uint32_t pc, uint32_t sp) {
 
 namespace {
 TitleInfo g_executable;
+std::vector<uint8_t> g_patched_executable;
 }  // namespace
+
+void SetPatchedExecutable(std::vector<uint8_t> bytes) { g_patched_executable = std::move(bytes); }
 
 bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string* detail) {
   g_memory = &memory;
@@ -183,7 +186,13 @@ bool Register(const std::string& game_data_dir, xe::Memory& memory, std::string*
     std::vector<uint8_t> xex;
     modules::Layout layout;
     std::string error;
-    if (!ReadWhole(game_data_dir + "/" + name, xex) ||
+    const bool patched_executable =
+        modules::FileNameOf(name) == "default.xex" && !g_patched_executable.empty();
+    if (patched_executable) {
+      xex.swap(g_patched_executable);
+      XELOGI("modules: default.xex as the title update patched it ({} bytes)", xex.size());
+    }
+    if ((!patched_executable && !ReadWhole(game_data_dir + "/" + name, xex)) ||
         !modules::ReadLayout(name, xex.data(), xex.size(), layout, &error)) {
       // Not a module of this title (a stray file); the title cannot load it either.
       XELOGW("modules: {} skipped: {}", name, error.empty() ? "unreadable" : error);

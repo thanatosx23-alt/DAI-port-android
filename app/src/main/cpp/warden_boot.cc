@@ -36,6 +36,7 @@
 #include "warden_guest_info.h"
 #include "warden_kernel_variables.h"
 #include "warden_stfs.h"
+#include "warden_title_modules.h"
 #include "warden_xex.h"
 #include "xex_patcher.h"
 #include "xenia/base/logging.h"
@@ -368,6 +369,8 @@ BootImage LoadTitleImage(const std::string& game_data_dir,
       result.patched = true;
       XELOGI("applied the title update from {}: {} -> {} bytes",
              result.patch_source, base.size(), patched.size());
+      // The modules' registry reads the executable's layout from the patched bytes too.
+      title_modules::SetPatchedExecutable(patched);
 
       // The same package also holds the data files the engine overlays on the base
       // content. Written now, while it is known good.
