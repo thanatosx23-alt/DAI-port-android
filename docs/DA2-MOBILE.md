@@ -23,9 +23,13 @@ you choose it.
 
 The Xbox 360 DLC packages for *Dragon Age II* (title `4541090B`), as the files from a
 console's `Content\0000000000000000\4541090B\00000002\` folder: Legacy, Mark of the
-Assassin, The Exiled Prince, The Black Emporium and the item packs. Choose them in
-**Downloadable content (Xbox 360 packages)**; long-press to choose several. A package still
-inside a `.zip` or `.7z` has to be unpacked first. Packages for other games are passed over.
+Assassin, The Exiled Prince, The Black Emporium and the item packs. In
+**Downloadable content (Xbox 360 packages)**, choose the **folder** that holds them, unzipped.
+Every package in it and in the folders under it is installed, including Title Update 3 if
+it's there. Avatar items, profile files (`.gpd`) and other games' packages are skipped.
+
+The Black Emporium is a package of its own (content ID beginning `CA8754F5`). A download's
+"Promotional Content" folder usually holds only a profile file, which isn't DLC.
 
 ## Setting up
 
@@ -33,7 +37,7 @@ inside a `.zip` or `.7z` has to be unpacked first. Packages for other games are 
 2. **Disc image (.iso)**: choose your DA2 disc image. Its 4,286 files (6.4 GB) are
    extracted into the app's storage, which takes a few minutes. Leave about 15 GB free:
    6.4 GB for the game, 2 GB for the DLC, and room to build.
-3. **Downloadable content** (optional): choose your DLC packages.
+3. **Downloadable content** (optional): choose the folder holding your DLC.
 4. **Title update 3** (recommended): choose the title update package for your disc. Title
    update downloads often hold two packages, one per disc version: the app takes the one
    for media `14F3A730` and says so if you choose the other. Unzip it first.

@@ -104,6 +104,71 @@ final class GameData {
         return new File(context.getExternalFilesDir(null), "update");
     }
 
+    /** The display name of a picked document, for the launcher's words; "a file" if none. */
+    static String displayName(Context context, Uri uri) {
+        try (Cursor cursor = context.getContentResolver().query(uri,
+                new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) {
+                return cursor.getString(0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "no name for " + uri + ": " + e.getMessage());
+        }
+        return "a file";
+    }
+
+    /**
+     * DA2 Mobile: every Xbox 360 package (LIVE, PIRS or CON) in a chosen folder and the
+     * folders under it - the DLC and the title update however a download laid them out.
+     * Only each file's first four bytes are read; anything else is passed over.
+     */
+    static List<Uri> packagesInTree(Context context, Uri tree) {
+        List<Uri> found = new ArrayList<>();
+        ContentResolver resolver = context.getContentResolver();
+        List<String> pending = new ArrayList<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < 20000) {
+            String parent = pending.remove(pending.size() - 1);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+            try (Cursor cursor = resolver.query(children, new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+                if (cursor == null) {
+                    continue;
+                }
+                while (cursor.moveToNext()) {
+                    ++visited;
+                    String id = cursor.getString(0);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1))) {
+                        pending.add(id);
+                        continue;
+                    }
+                    if (cursor.getLong(2) < 0x1800) {
+                        continue;
+                    }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                    byte[] magic = new byte[4];
+                    try (InputStream in = resolver.openInputStream(file)) {
+                        if (in == null || in.read(magic) != 4) {
+                            continue;
+                        }
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    String tag = new String(magic, StandardCharsets.US_ASCII);
+                    if (tag.equals("LIVE") || tag.equals("PIRS") || tag.equals("CON ")) {
+                        found.add(file);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "cannot list " + parent + ": " + e.getMessage());
+            }
+        }
+        return found;
+    }
+
     /** Whether Dragon Age II's title update is in place. */
     static boolean hasDragonAge2Update(Context context) {
         return new File(dragonAge2Update(context), "default.xexp").isFile();

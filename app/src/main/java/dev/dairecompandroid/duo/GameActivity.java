@@ -856,6 +856,19 @@ public final class GameActivity extends Activity {
             wantUpdate = what == OptionsPanel.PICK_UPDATE;
             wantLossless = what == OptionsPanel.PICK_LOSSLESS;
             wantUltimate = what == OptionsPanel.PICK_ULTIMATE;
+            if (wantUltimate && GameData.isDragonAge2App(GameActivity.this)) {
+                // DA2 Mobile: a folder - every DLC package and the title update in it and
+                // under it, however the download laid them out.
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+                            REQUEST_DLC_FOLDER);
+                } catch (Exception e) {
+                    Log.e(TAG, "no folder picker available", e);
+                    pickNote = "This device has no folder picker.";
+                    optionsPanel.setLaunchState(launchState());
+                }
+                return;
+            }
             try {
                 startActivityForResult(GameData.pickFilesIntent(), REQUEST_GAME_FILES);
             } catch (Exception e) {
@@ -1069,10 +1082,10 @@ public final class GameActivity extends Activity {
             } else {
                 state.ultimateValue = packs > 0 ? packs + " installed" : "Choose…";
                 state.ultimateDetail = note + (packs > 0 ? "Installed. " : "") + "Optional:"
-                        + " your Xbox 360 Dragon Age II DLC packages (the files from a"
-                        + " console's Content\\0000000000000000\\4541090B\\00000002 folder -"
-                        + " Legacy, Mark of the Assassin, The Exiled Prince, the item packs)."
-                        + " Long-press to choose several at once.";
+                        + " choose the folder holding your Xbox 360 Dragon Age II DLC (unzipped)."
+                        + " Every package in it and under it goes in - Legacy, Mark of the"
+                        + " Assassin, The Exiled Prince, The Black Emporium, the item packs,"
+                        + " and Title Update 3 if it is there. Other files are passed over.";
             }
             if (GameData.hasDragonAge2Update(this)) {
                 state.updateValue = "In place";
@@ -1430,6 +1443,8 @@ public final class GameActivity extends Activity {
 
     /** Request code for the file picker; the only one this activity uses. */
     private static final int REQUEST_GAME_FILES = 1;
+    /** DA2 Mobile: the folder holding the player's DLC (takeDragonAge2Dlc). */
+    private static final int REQUEST_DLC_FOLDER = 7;
     /** PLAN 10.12: the Mods page, while it picks a mod. */
     private ModsPage modsPage;
     /** PLAN 11.2: the Saves page while open (its import's file pick comes back here). */
@@ -1579,6 +1594,29 @@ public final class GameActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQUEST_DLC_FOLDER) {
+            final Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (tree == null || ultimateInstalling) {
+                return;
+            }
+            ultimateInstalling = true;
+            pickNote = "Looking for packages in the folder…";
+            optionsPanel.setLaunchState(launchState());
+            new Thread(() -> {
+                final List<Uri> packages = GameData.packagesInTree(GameActivity.this, tree);
+                Log.i(TAG, "pre-launch: DA2 DLC folder - " + packages.size() + " package(s)");
+                handler.post(() -> {
+                    ultimateInstalling = false;
+                    if (packages.isEmpty()) {
+                        pickNote = "No Xbox 360 packages in that folder or under it.";
+                        optionsPanel.setLaunchState(launchState());
+                    } else {
+                        takeDragonAge2Dlc(packages, true);
+                    }
+                });
+            }, "dlc-scan").start();
+            return;
+        }
         if (requestCode != REQUEST_GAME_FILES) {
             return;
         }
@@ -1599,7 +1637,7 @@ public final class GameActivity extends Activity {
         if (preLaunch && wantUpdate && GameData.isDragonAge2App(this)) {
             // Dragon Age II's title update: a package, unpacked by the DLC installer.
             if (!ultimateInstalling && !uris.isEmpty()) {
-                takeDragonAge2Dlc(uris);
+                takeDragonAge2Dlc(uris, false);
             }
             return;
         }
@@ -1692,17 +1730,37 @@ public final class GameActivity extends Activity {
      * (about 4.6 GB), the row showing the progress; the standalone disc's Awakening package,
      * if any, taken away after, disc 2's carrying the same add-in.
      */
-    private void takeDragonAge2Dlc(final List<Uri> uris) {
+    /**
+     * Each picked file (or each package found in a picked folder, {@code fromFolder})
+     * installed: DLC into the content folder, the title update unpacked. A file that is
+     * not a package says so by name; from a folder, other titles' packages and avatar items
+     * are passed over quietly.
+     */
+    private void takeDragonAge2Dlc(final List<Uri> uris, final boolean fromFolder) {
         ultimateInstalling = true;
         pickNote = "";
         new Thread(() -> {
             StringBuilder verdicts = new StringBuilder();
+            int passedOver = 0;
             for (Uri uri : uris) {
                 String verdict = GameData.installDlc(GameActivity.this, uri);
                 Log.i(TAG, "pre-launch: DA2 DLC - " + verdict);
+                if (verdict.startsWith("Not an Xbox 360 package")) {
+                    verdict = GameData.displayName(GameActivity.this, uri)
+                            + " is not a DLC package (a profile, zip or other file): choose"
+                            + " the package files themselves, unzipped.";
+                } else if (fromFolder && (verdict.endsWith("is not for this game.")
+                        || verdict.endsWith("is not downloadable content."))) {
+                    ++passedOver;
+                    continue;
+                }
                 verdicts.append(verdicts.length() > 0 ? " " : "").append(verdict);
             }
-            final String all = verdicts.toString();
+            if (passedOver > 0) {
+                verdicts.append(" ").append(passedOver).append(" other package(s) passed over"
+                        + " (avatar items, other games).");
+            }
+            final String all = verdicts.toString().trim();
             handler.post(() -> {
                 ultimateInstalling = false;
                 pickNote = all;
@@ -1730,7 +1788,7 @@ public final class GameActivity extends Activity {
             return;
         }
         if (!uris.isEmpty() && GameData.isDragonAge2App(this)) {
-            takeDragonAge2Dlc(uris);
+            takeDragonAge2Dlc(uris, false);
             return;
         }
         if (uris.isEmpty()) {
