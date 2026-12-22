@@ -680,8 +680,11 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
   // base address rather than staged and copied later.
   // Where a title update might be: beside the game data, and in the app's own
   // storage, which is where adb or a file manager can drop one.
-  const std::vector<std::string> search_dirs = {game_data_dir,
-                                                game_data_dir + "/..", data_dir_};
+  // Dragon Age II's title update is unpacked whole into update/ beside the game data
+  // (GameData.java): its default.xexp, and the data it patches, which the game reads
+  // through UPDATE:.
+  const std::vector<std::string> search_dirs = {game_data_dir, game_data_dir + "/..",
+                                                game_data_dir + "/../update", data_dir_};
   // PLAN 12.2: the game's code, from the app's files - made on the device from the
   // player's own disc, or put there from the computer while developing. The image is
   // checked against its function table below, so it comes first; without it there is
@@ -696,6 +699,16 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
     }
   }
   boot_image_ = LoadTitleImage(game_data_dir, search_dirs, *memory_);
+  if (game::IsDragonAge2() && boot_image_.patched) {
+    // The title update's own files (patches for the core data, the campaign and the
+    // DLC), as the console mounts the package: UPDATE:\.
+    const std::string update = game_data_dir + "/../update";
+    struct stat st;
+    if (stat(update.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      MountContentRoot("update", update);
+      XELOGI("boot: the title update's files mounted as UPDATE: from {}", update);
+    }
+  }
   // Every guest thread's TLS block is cut from this; before any thread attaches.
   SetGuestTlsInfo(boot_image_.tls_slot_count, boot_image_.tls_raw_data_address,
                   boot_image_.tls_data_size, boot_image_.tls_raw_data_size);

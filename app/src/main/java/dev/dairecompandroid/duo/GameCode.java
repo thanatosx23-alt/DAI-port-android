@@ -361,6 +361,31 @@ final class GameCode {
     // ------------------------------------------------------------ Dragon Age II
 
     /** Whether this APK can make Dragon Age II's code here (compiler and recipe in it). */
+    /** Whether the app carries the recipe for Dragon Age II's Title Update 3. */
+    static boolean hasDragonAge2UpdateRecipe(Context context) {
+        try (InputStream in = context.getAssets().open("gamecode/da2-tu3/da2.json")) {
+            return in.read() >= 0;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** The title update Build makes Dragon Age II's code from now: 3 when it is in place. */
+    static int dragonAge2WantedUpdate(Context context) {
+        return GameData.hasDragonAge2Update(context) && hasDragonAge2UpdateRecipe(context)
+                ? 3 : 0;
+    }
+
+    /** The title update Dragon Age II's code in place was made from (0 the disc's own). */
+    static int dragonAge2MadeUpdate(Context context) {
+        try {
+            return new JSONObject(readText(new File(dir(context), "manifest-da2.json")))
+                    .optInt("tu", 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     static boolean canMakeDragonAge2(Context context) {
         String libraryDir = context.getApplicationInfo().nativeLibraryDir;
         if (!new File(libraryDir, "libllvm.so").canExecute()
@@ -397,8 +422,12 @@ final class GameCode {
                     + " compiler or recipe in it).");
         }
         try {
+            // From Title Update 3 when it is in place (Legacy and Mark of the Assassin need
+            // it), else from the disc's own executable.
+            final int update = dragonAge2WantedUpdate(context);
+            final String recipeDir = update == 3 ? "gamecode/da2-tu3" : "gamecode/da2";
             JSONObject da2;
-            try (InputStream in = context.getAssets().open("gamecode/da2/da2.json")) {
+            try (InputStream in = context.getAssets().open(recipeDir + "/da2.json")) {
                 da2 = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
             }
             progress.report(Progress.MAKING, 0, 1, "Unpacking the compiler's files");
@@ -413,21 +442,41 @@ final class GameCode {
                 mkdirs(folder);
             }
             File xex = new File(GameData.destination(context), "default.xex");
-            if (!xex.isFile() || !da2.getString("xex_sha1").equals(digest("SHA-1", xex))) {
+            String discSha1 = update == 3 ? da2.getString("base_xex_sha1")
+                    : da2.getString("xex_sha1");
+            if (!xex.isFile() || !discSha1.equals(digest("SHA-1", xex))) {
                 throw new Failure("The disc's default.xex is not the supported one (Dragon"
                         + " Age II, title 4541090B, media " + da2.optString("media") + ").");
             }
 
             progress.report(Progress.MAKING, 0, 1, "Translating the game's program");
-            // XenonRecomp reads its input relative to the TOML's folder: a copy beside it.
+            // XenonRecomp reads its input relative to the TOML's folder: a copy beside it -
+            // or, from the title update, the disc's executable patched by it.
             File game = new File(work, "game");
             mkdirs(game);
             File xexCopy = new File(game, "default.xex");
-            if (xexCopy.length() != xex.length()) {
+            if (update == 3) {
+                File xexp = new File(GameData.dragonAge2Update(context), "default.xexp");
+                if (!da2.getString("xexp_sha1").equals(digest("SHA-1", xexp))) {
+                    throw new Failure("The title update in place is not Dragon Age II's Title"
+                            + " Update 3 for this disc (media " + da2.optString("media") + ").");
+                }
+                if (!xexCopy.isFile() || !da2.getString("xex_sha1").equals(
+                        digest("SHA-1", xexCopy))) {
+                    progress.report(Progress.MAKING, 0, 1, "Applying the title update");
+                    if (!NativeBridge.applyXexPatch(xex.getAbsolutePath(),
+                            xexp.getAbsolutePath(), xexCopy.getAbsolutePath())
+                            || !da2.getString("xex_sha1").equals(digest("SHA-1", xexCopy))) {
+                        throw new Failure("The title update could not be applied to the"
+                                + " disc's executable.");
+                    }
+                }
+            } else if (xexCopy.length() != xex.length()
+                    || !discSha1.equals(digest("SHA-1", xexCopy))) {
                 copy(xex, xexCopy);
             }
             File toml = new File(config, "default.toml");
-            writeText(toml, redirectTo(readAsset(context, "gamecode/da2/default.toml"),
+            writeText(toml, redirectTo(readAsset(context, recipeDir + "/default.toml"),
                     "../game/default.xex"));
             JSONObject expected = da2.getJSONObject("sources");
             if (!translated(source, expected)) {
@@ -551,6 +600,7 @@ final class GameCode {
             JSONObject made = new JSONObject();
             made.put("abi", recipe.getString("abi"));
             made.put("title", "DA2");
+            made.put("tu", update);
             made.put("made", "device");
             made.put("time", System.currentTimeMillis());
             writeText(new File(base, "manifest-da2.json"), made.toString(1) + "\n");

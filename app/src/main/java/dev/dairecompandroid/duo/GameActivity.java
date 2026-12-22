@@ -1046,8 +1046,12 @@ public final class GameActivity extends Activity {
             extracted = extracted && daFiles;
             boolean code = GameData.inquisitionCode(this).isFile();
             boolean canMake = GameCode.canMakeDragonAge2(this);
-            state.canBuild = canMake && extracted && !code && !codeRunning && !codeStarting
-                    && !filesBusy;
+            // Made from the disc's executable while Title Update 3 is in place now (or the
+            // other way round): Build makes it again.
+            boolean stale = code && canMake && GameCode.dragonAge2MadeUpdate(this)
+                    != GameCode.dragonAge2WantedUpdate(this);
+            state.canBuild = canMake && extracted && (!code || stale) && !codeRunning
+                    && !codeStarting && !filesBusy;
             if (extracted) {
                 state.imageValue = "In place";
                 state.imageDetail = note + "Dragon Age II's files are in the app's storage."
@@ -1070,14 +1074,23 @@ public final class GameActivity extends Activity {
                         + " Legacy, Mark of the Assassin, The Exiled Prince, the item packs)."
                         + " Long-press to choose several at once.";
             }
-            state.updateValue = "Not needed";
-            state.updateDetail = "Dragon Age II needs no title update.";
+            if (GameData.hasDragonAge2Update(this)) {
+                state.updateValue = "In place";
+                state.updateDetail = note + "Dragon Age II's Title Update 3 is in the app's"
+                        + " storage. Build makes the game's code from it.";
+            } else {
+                state.updateValue = "Choose…";
+                state.updateDetail = note + "Recommended: Dragon Age II's Title Update 3 for"
+                        + " your disc (the package for media 14F3A730, from a console's"
+                        + " storage; unzip it first). Legacy and Mark of the Assassin need it."
+                        + " Choose it before Build.";
+            }
             state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done"
                     : canMake ? "not yet" : "missing";
             state.buildDetail = code ? "The game's code (libda2game.so) is in place."
                     : "Copy libda2game.so (tools/dai/build_gamecode.py --title da2) into the app's folder,"
                     + " files/gamecode/, then open the app again.";
-            if (!code && canMake) {
+            if ((!code || stale) && canMake) {
                 if (codeRunning || codeStarting) {
                     long done = making != null && codeRunning ? Long.parseLong(making[1]) : 0;
                     long total = making != null && codeRunning ? Long.parseLong(making[2]) : 1;
@@ -1095,10 +1108,20 @@ public final class GameActivity extends Activity {
                     state.buildDetail = "Makes Dragon Age II's code from your disc, once."
                             + " First the disc image (above)"
                             + (filesBusy ? ": it is being extracted." : ".");
+                } else if (stale) {
+                    state.buildValue = "Build again";
+                    state.buildDetail = "The game's code was made "
+                            + (GameCode.dragonAge2MadeUpdate(this) == 3
+                                    ? "from Title Update 3, which is not in place now."
+                                    : "without the title update, which is in place now.")
+                            + " Build makes it again, about ten minutes. The game still starts"
+                            + " meanwhile, without Legacy and Mark of the Assassin.";
                 } else {
                     state.buildValue = "Start";
                     state.buildDetail = "Makes Dragon Age II's code from your disc's"
-                            + " default.xex, for this device - once, about ten minutes."
+                            + " default.xex" + (GameCode.dragonAge2WantedUpdate(this) == 3
+                                    ? " and Title Update 3" : "")
+                            + ", for this device - once, about ten minutes."
                             + " Keep the device charging.";
                 }
             }
@@ -1571,6 +1594,13 @@ public final class GameActivity extends Activity {
         }
         if (preLaunch && wantUltimate) {
             takeUltimatePick(uris);
+            return;
+        }
+        if (preLaunch && wantUpdate && GameData.isDragonAge2App(this)) {
+            // Dragon Age II's title update: a package, unpacked by the DLC installer.
+            if (!ultimateInstalling && !uris.isEmpty()) {
+                takeDragonAge2Dlc(uris);
+            }
             return;
         }
         GameData.Picked picked = GameData.identify(this, uris);

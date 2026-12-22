@@ -70,18 +70,32 @@ uint32_t ReadBe32(const uint8_t* p) {
 constexpr uint64_t kTu7XexpSize = 2758656;
 constexpr uint64_t kTu6XexpSize = 2684928;
 
+// Dragon Age II's Title Update 3 for the disc (media 14F3A730), version 0.0.3.2: what
+// Legacy and Mark of the Assassin need (their manifests ask for game version 1.02). Its
+// image is 0xE70000 bytes; the disc's 0xE50000.
+constexpr uint64_t kDa2Tu3XexpSize = 1316864;
+constexpr uint32_t kDa2Tu3ImageSize = 0xE70000;
+
 int TitleUpdateOfPatch(uint64_t size) {
+  if (warden::game::IsDragonAge2()) {
+    return size == kDa2Tu3XexpSize ? 3 : 0;
+  }
   return size == kTu7XexpSize ? 7 : size == kTu6XexpSize ? 6 : 0;
 }
 
 // The title update the loaded game's code was translated from, by its image's size
 // (TU6's image is 0x13F0000 bytes, TU7's 0x1400000): the image must be patched by the
 // same one. 0 when the game's code is not loaded - then 7 is preferred.
+// -1: the game's code was made from the disc's own executable, so no title update applies.
 int TitleUpdateOfGameCode() {
-  // Inquisition's and Dragon Age II's code is made from the disc's own executable.
-  if (!warden::game::Loaded() || warden::game::IsInquisition() ||
-      warden::game::IsDragonAge2()) {
+  if (!warden::game::Loaded()) {
     return 0;
+  }
+  if (warden::game::IsInquisition()) {
+    return -1;
+  }
+  if (warden::game::IsDragonAge2()) {
+    return warden::game::ImageSize() == kDa2Tu3ImageSize ? 3 : -1;
   }
   return warden::game::ImageSize() == 0x13F0000 ? 6 : 7;
 }
@@ -125,6 +139,9 @@ bool FindTitleUpdate(const std::vector<std::string>& search_dirs,
   // disc 2's Title Update 6 and a chosen 7 can both be there); with no game code
   // loaded, the newest.
   const int wanted = TitleUpdateOfGameCode();
+  if (wanted < 0) {
+    return false;
+  }
   int found = 0;
   auto consider = [&](int tu, std::vector<uint8_t>& patch, const std::string& from,
                       const std::string& package) {

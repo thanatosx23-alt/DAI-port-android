@@ -96,6 +96,19 @@ final class GameData {
         return new File(context.getExternalFilesDir(null), "content/00000002");
     }
 
+    /**
+     * Dragon Age II's title update, unpacked whole (default.xexp and the data the game reads
+     * through UPDATE:), beside gamedata/ (warden_runtime.cc, warden_dlc.cc).
+     */
+    static File dragonAge2Update(Context context) {
+        return new File(context.getExternalFilesDir(null), "update");
+    }
+
+    /** Whether Dragon Age II's title update is in place. */
+    static boolean hasDragonAge2Update(Context context) {
+        return new File(dragonAge2Update(context), "default.xexp").isFile();
+    }
+
     static boolean isInquisition(Context context) {
         File dir = destination(context);
         // DA2 Mobile: Dragon Age II's disc root (default.xex and modules/campaign_base/;
@@ -719,7 +732,8 @@ final class GameData {
             }
             if (isDragonAge2App(context)) {
                 return NativeBridge.installDlc(descriptor.detachFd(),
-                        dragonAge2DlcFolder(context).getAbsolutePath(), "", DA2_TITLE_ID);
+                        dragonAge2DlcFolder(context).getAbsolutePath(),
+                        dragonAge2Update(context).getAbsolutePath(), DA2_TITLE_ID);
             }
             return NativeBridge.installDlc(descriptor.detachFd(),
                     dlcFolder(context).getAbsolutePath(),

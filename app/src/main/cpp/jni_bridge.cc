@@ -17,6 +17,8 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,7 @@
 #include "warden_lifecycle.h"
 #include "warden_title.h"
 #include "warden_runtime.h"
+#include "xex_patcher.h"
 
 namespace {
 
@@ -180,6 +183,34 @@ jboolean TitleUpdatePatch(JNIEnv* env, jclass, jstring package, jstring out) {
   return warden::ExtractTitleUpdatePatch(ToStdString(env, package), ToStdString(env, out))
              ? JNI_TRUE
              : JNI_FALSE;
+}
+
+// DA2 Mobile: the disc's default.xex patched by a title update's default.xexp, written to
+// `out`, for making the game's code from the title update (GameCode.java).
+jboolean ApplyXexPatch(JNIEnv* env, jclass, jstring base, jstring patch, jstring out) {
+  auto read = [](const std::string& path, std::vector<uint8_t>& bytes) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+      return false;
+    }
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !bytes.empty();
+  };
+  std::vector<uint8_t> xex, xexp, patched;
+  if (!read(ToStdString(env, base), xex) || !read(ToStdString(env, patch), xexp)) {
+    XELOGE("xex patch: the executable or the patch could not be read");
+    return JNI_FALSE;
+  }
+  const auto result =
+      XexPatcher::apply(xex.data(), xex.size(), xexp.data(), xexp.size(), patched, false);
+  if (result != XexPatcher::Result::Success) {
+    XELOGE("xex patch: failed ({})", int(result));
+    return JNI_FALSE;
+  }
+  std::ofstream stream(ToStdString(env, out), std::ios::binary | std::ios::trunc);
+  stream.write(reinterpret_cast<const char*>(patched.data()), std::streamsize(patched.size()));
+  XELOGI("xex patch: {} -> {} bytes", xex.size(), patched.size());
+  return stream.good() ? JNI_TRUE : JNI_FALSE;
 }
 
 // PLAN 10.10: the DLC install's progress - bytes done and in all.
@@ -488,6 +519,8 @@ const JNINativeMethod kMethods[] = {
     {"installDlc", "(ILjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;",
      reinterpret_cast<void*>(InstallDlc)},
     {"dlcProgress", "()[J", reinterpret_cast<void*>(DlcProgress)},
+    {"applyXexPatch", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+     reinterpret_cast<void*>(ApplyXexPatch)},
     {"titleUpdatePatch", "(Ljava/lang/String;Ljava/lang/String;)Z",
      reinterpret_cast<void*>(TitleUpdatePatch)},
     {"extractCancel", "()V", reinterpret_cast<void*>(ExtractCancel)},

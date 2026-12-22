@@ -178,6 +178,12 @@ final class NativeBridge {
      */
     static native boolean titleUpdatePatch(String packagePath, String outPath);
 
+    /**
+     * DA2 Mobile: {@code baseXex} patched by a title update's {@code xexp}, written to
+     * {@code outXex}, for making the game's code from the title update ({@link GameCode}).
+     */
+    static native boolean applyXexPatch(String baseXex, String xexp, String outXex);
+
     /** PLAN 10.10: the DLC install's bytes done and in all ({@code [done, total]}). */
     static native long[] dlcProgress();
 

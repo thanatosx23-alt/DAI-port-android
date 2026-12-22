@@ -95,17 +95,20 @@ DA2_FILES = ["da2.json", "default.toml"]
 
 
 def stage_da2():
-    out = STAGE / "assets" / "gamecode" / "da2"
-    if not all((DA2_RECIPE / name).is_file() for name in DA2_FILES):
-        if out.exists():
-            shutil.rmtree(out)
-        print("no Dragon Age II recipe in %s: the APK cannot make its code"
-              % DA2_RECIPE.relative_to(ROOT))
-        return
-    out.mkdir(parents=True, exist_ok=True)
-    for name in DA2_FILES:
-        shutil.copy2(DA2_RECIPE / name, out / name)
-    print("staged Dragon Age II's recipe (%s)" % ", ".join(DA2_FILES))
+    # The disc's own executable (da2/), and Title Update 3 (da2-tu3/: Legacy and Mark of
+    # the Assassin need it).
+    for recipe, folder in ((DA2_RECIPE, "da2"), (DA2_RECIPE.parent / "da2-recomp-tu3", "da2-tu3")):
+        out = STAGE / "assets" / "gamecode" / folder
+        if not all((recipe / name).is_file() for name in DA2_FILES):
+            if out.exists():
+                shutil.rmtree(out)
+            print("no Dragon Age II recipe in %s: the APK cannot make that code"
+                  % recipe.relative_to(ROOT))
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        for name in DA2_FILES:
+            shutil.copy2(recipe / name, out / name)
+        print("staged Dragon Age II's recipe %s (%s)" % (folder, ", ".join(DA2_FILES)))
 
 
 def main():

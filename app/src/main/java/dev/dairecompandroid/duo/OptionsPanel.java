@@ -383,7 +383,8 @@ final class OptionsPanel {
         names[ULTIMATE_ROW].setText(GameData.isDragonAge2App(context)
                 ? "Downloadable content (Xbox 360 packages)" : "Ultimate Edition disc 2 (.iso)");
         // PLAN 12.3 (the owner, 2026-11-02): disc 2 carries Title Update 6.
-        names[UPDATE_ROW].setText("Title update 7 (optional, recommended)");
+        names[UPDATE_ROW].setText(GameData.isDragonAge2App(context)
+                ? "Title update 3 (recommended)" : "Title update 7 (optional, recommended)");
         names[LOSSLESS_ROW].setText("Lossless Scaling (Lossless.dll)");
         names[RESTORE_ROW].setText("Saves - export, import, delete, restore");
         names[MODS_ROW].setText("Mods");

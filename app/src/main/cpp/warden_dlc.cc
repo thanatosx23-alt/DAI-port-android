@@ -41,6 +41,10 @@ namespace fs = std::filesystem;
 // Origins, and its disc (the En/Es/It press): its title update is the one taken.
 constexpr uint32_t kOriginsTitleId = 0x454108C0;
 constexpr uint32_t kMediaId = 0x186A1115;
+// Dragon Age II and its disc (USA, En/Fr/De/Es/It/Pl/Ru): its title update is unpacked
+// whole into the update folder (default.xexp and the data the game reads through UPDATE:).
+constexpr uint32_t kDragonAge2TitleId = 0x4541090B;
+constexpr uint32_t kDragonAge2MediaId = 0x14F3A730;
 constexpr uint32_t kContentMarketplace = 0x00000002;
 constexpr uint32_t kContentInstaller = 0x000B0000;
 // The display name as the game keeps it: 128 UTF-16 code units.
@@ -128,6 +132,43 @@ void InstallPackage(const Stfs::ReadAt& read_at, uint64_t size, const std::strin
     if (!in_disc) {
       outcome.lines.push_back(name + " is not for this game.");
     }
+    return;
+  }
+  if (package.content_type() == kContentInstaller && title_id == kDragonAge2TitleId &&
+      !title_update_path.empty()) {
+    if (package.media_id() != kDragonAge2MediaId) {
+      outcome.lines.push_back(name + " is the title update for another disc of Dragon Age II"
+                              " (media " + fmt::format("{:08X}", package.media_id()) +
+                              "): choose the one for 14F3A730.");
+      return;
+    }
+    // Unpacked beside, then put in place whole: a half-unpacked update is never used.
+    std::error_code ec;
+    const std::string work = title_update_path + ".installing";
+    fs::remove_all(work, ec);
+    std::vector<uint8_t> data;
+    for (const Stfs::File& file : package.files()) {
+      data.clear();
+      const std::string path = work + "/" + file.path;
+      fs::create_directories(fs::path(path).parent_path(), ec);
+      if (!package.ReadFile(file, data) || !WriteAll(path, data.data(), data.size())) {
+        fs::remove_all(work, ec);
+        outcome.lines.push_back("Could not unpack " + name + ".");
+        return;
+      }
+      g_done += file.size;
+    }
+    fs::remove_all(title_update_path, ec);
+    fs::rename(work, title_update_path, ec);
+    if (ec) {
+      fs::remove_all(work, ec);
+      outcome.lines.push_back("Could not put " + name + " in place.");
+      return;
+    }
+    XELOGI("DLC: title update {} ({} files) unpacked to {}", name, package.files().size(),
+           title_update_path);
+    outcome.lines.push_back("Title update in place: " + name + ".");
+    ++outcome.installed;
     return;
   }
   if (package.content_type() == kContentInstaller) {
