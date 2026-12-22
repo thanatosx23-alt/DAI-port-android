@@ -53,6 +53,15 @@ final class SaveRestore {
                 if (!backup.isDirectory() || backup.getName().endsWith("~current")) {
                     continue;
                 }
+                if (SavesPage.isInquisitionSave(backup)) {
+                    Kept k = new Kept();
+                    k.backup = backup;
+                    k.live = new File(type, backup.getName());
+                    k.time = new File(backup, backup.getName()).lastModified();
+                    k.label = SavesPage.inquisitionLabel(backup.getName(), k.time);
+                    kept.add(k);
+                    continue;
+                }
                 File met = new File(backup, "Saves/savegame.met");
                 if (!met.isFile()) {
                     continue;  // not a game save (the profile's, the options')
