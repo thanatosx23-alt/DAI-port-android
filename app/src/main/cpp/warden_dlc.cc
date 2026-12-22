@@ -137,9 +137,10 @@ void InstallPackage(const Stfs::ReadAt& read_at, uint64_t size, const std::strin
   if (package.content_type() == kContentInstaller && title_id == kDragonAge2TitleId &&
       !title_update_path.empty()) {
     if (package.media_id() != kDragonAge2MediaId) {
+      char media[16];
+      std::snprintf(media, sizeof(media), "%08X", unsigned(package.media_id()));
       outcome.lines.push_back(name + " is the title update for another disc of Dragon Age II"
-                              " (media " + fmt::format("{:08X}", package.media_id()) +
-                              "): choose the one for 14F3A730.");
+                              " (media " + media + "): choose the one for 14F3A730.");
       return;
     }
     // Unpacked beside, then put in place whole: a half-unpacked update is never used.
