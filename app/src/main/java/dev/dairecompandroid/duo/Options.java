@@ -712,6 +712,11 @@ final class Options {
             if (option.file.equals("deck") && !deckAvailable) {
                 continue;
             }
+            // Inquisition (the owner, 2026-12-22): the cheats run Origins' debug scripts,
+            // which Inquisition does not have, so their rows are not offered.
+            if (option.file.startsWith("cheat-")) {
+                continue;
+            }
             offered.add(option);
         }
         return offered.toArray(new Option[0]);
