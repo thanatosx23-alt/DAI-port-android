@@ -132,7 +132,7 @@ android {
             versionNameSuffix = "-debug"
             // Its own name on the home screen: the owner plays on the published app and
             // fixes bugs on this one, side by side.
-            manifestPlaceholders["appLabel"] = "DA2 Mobile"
+            manifestPlaceholders["appLabel"] = "DA2 Mobile test"
         }
         release {
             isMinifyEnabled = false
