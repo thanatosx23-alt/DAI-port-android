@@ -404,16 +404,23 @@ final class GameCode {
             }
 
             progress.report(Progress.MAKING, 0, 1, "Translating the game's program");
+            // XenonRecomp reads its input relative to the TOML's folder: a copy beside it.
+            File game = new File(work, "game");
+            mkdirs(game);
+            File xexCopy = new File(game, "default.xex");
+            if (xexCopy.length() != xex.length()) {
+                copy(xex, xexCopy);
+            }
             File toml = new File(config, "default.toml");
             writeText(toml, redirectTo(readAsset(context, "gamecode/da2/default.toml"),
-                    xex.getAbsolutePath()));
+                    "../game/default.xex"));
             JSONObject expected = da2.getJSONObject("sources");
             if (!translated(source, expected)) {
                 // The switch tables, found in the player's executable by XenonAnalyse as
                 // on the computer (recomp_setup.py analyse).
                 progress.report(Progress.MAKING, 0, 1, "Analysing the game's program");
                 run(Arrays.asList(new File(libraryDir, "libxenonanalyse.so").getAbsolutePath(),
-                        xex.getAbsolutePath(),
+                        xexCopy.getAbsolutePath(),
                         new File(config, "default_switch_tables.toml").getAbsolutePath()),
                         config, new File(logs, "xenonanalyse.txt"));
                 progress.report(Progress.MAKING, 0, 1, "Translating the game's program");
@@ -553,7 +560,7 @@ final class GameCode {
         for (String line : toml.split("\n", -1)) {
             String trimmed = line.trim();
             if (trimmed.startsWith("file_path") && trimmed.contains("=")) {
-                line = "file_path = \"" + xex.replace("\\", "/") + "\"";
+                line = "file_path = \"" + xex + "\"";
             } else if (trimmed.startsWith("out_directory_path") && trimmed.contains("=")) {
                 line = "out_directory_path = \"../src\"";
             } else if (trimmed.startsWith("switch_table_file_path") && trimmed.contains("=")) {
