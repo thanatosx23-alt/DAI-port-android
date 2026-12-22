@@ -1215,7 +1215,9 @@ final class OptionsPanel {
         rows[LOSSLESS_ROW].setVisibility(visibility);
         rows[ULTIMATE_ROW].setVisibility(View.GONE);
         rows[RESTORE_ROW].setVisibility(visibility);
-        rows[MODS_ROW].setVisibility(visibility);
+        // Inquisition (the owner, 2026-12-22): the Mods row is for Origins PC mods
+        // (.dazip, add-ins), which Inquisition does not use, so it stays hidden.
+        rows[MODS_ROW].setVisibility(View.GONE);
         launchRule.setVisibility(visibility);
     }
 
