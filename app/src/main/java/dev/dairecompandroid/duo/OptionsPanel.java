@@ -750,6 +750,8 @@ final class OptionsPanel {
                 // No Ultimate Edition disc 2 (an Origins row; Gavin, 2026-12-19): in DA2
                 // Mobile the row installs Dragon Age II's DLC packages.
                 || (row == ULTIMATE_ROW && !GameData.isDragonAge2App(context))
+                // DA2 Mobile: no Mods row - ModsPage converts Origins' PC mods only.
+                || (row == MODS_ROW && GameData.isDragonAge2App(context))
                 // DA2 Mobile: no cheat rows - they run Origins' own debug scripts (Gavin,
                 // 2026-12-22). Language stays: Dragon Age II takes it (XGetLanguage).
                 || (row >= FIRST_OPTION && row < photoRow && GameData.isDragonAge2App(context)
@@ -1225,7 +1227,8 @@ final class OptionsPanel {
         rows[ULTIMATE_ROW].setVisibility(show && GameData.isDragonAge2App(context)
                 ? View.VISIBLE : View.GONE);
         rows[RESTORE_ROW].setVisibility(visibility);
-        rows[MODS_ROW].setVisibility(visibility);
+        rows[MODS_ROW].setVisibility(show && !GameData.isDragonAge2App(context)
+                ? View.VISIBLE : View.GONE);
         launchRule.setVisibility(visibility);
     }
 

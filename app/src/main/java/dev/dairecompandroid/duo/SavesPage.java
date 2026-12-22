@@ -51,7 +51,10 @@ final class SavesPage {
     private static final String TAG = "Warden";
     private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age II";
     private static final Pattern SLOT = Pattern.compile("^(0x[0-9a-fA-F]+)_(\\d+)_([ua])!(\\d+)$");
+    // A save's header: Origins' GFF 4.0, Dragon Age II's 4.1 (both "X360SAVE").
     private static final byte[] SAVE_MAGIC = "GFF V4.0X360SAVE".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] DA2_SAVE_MAGIC =
+            "GFF V4.1X360SAVE".getBytes(StandardCharsets.US_ASCII);
     private static final long MAX_IMPORT = 2L << 30;
 
     private final Activity activity;
@@ -298,7 +301,8 @@ final class SavesPage {
                     message("Not imported: " + failure, this::show);
                 } else if (found.isEmpty()) {
                     deleteTree(work);
-                    message("No Dragon Age: Origins save for the Xbox 360 was found in it. (A"
+                    message("No " + (GameData.isDragonAge2App(activity) ? "Dragon Age II"
+                            : "Dragon Age: Origins") + " save for the Xbox 360 was found in it. (A"
                             + " save's folder holds Saves/savegame.das; PC saves cannot be"
                             + " used.)", this::show);
                 } else {
@@ -345,7 +349,7 @@ final class SavesPage {
     }
 
     /** Every folder in the import holding a save of this game (Saves/savegame.das so headed). */
-    private static void find(File root, File dir, List<Found> found) {
+    private void find(File root, File dir, List<Found> found) {
         File das = new File(dir, "Saves/savegame.das");
         if (das.isFile() && isThisGamesSave(das)) {
             Found f = new Found();
@@ -370,10 +374,11 @@ final class SavesPage {
         }
     }
 
-    private static boolean isThisGamesSave(File das) {
+    private boolean isThisGamesSave(File das) {
         byte[] head = new byte[SAVE_MAGIC.length];
+        byte[] magic = GameData.isDragonAge2App(activity) ? DA2_SAVE_MAGIC : SAVE_MAGIC;
         try (InputStream in = new FileInputStream(das)) {
-            return in.read(head) == head.length && Arrays.equals(head, SAVE_MAGIC);
+            return in.read(head) == head.length && Arrays.equals(head, magic);
         } catch (Exception e) {
             return false;
         }
