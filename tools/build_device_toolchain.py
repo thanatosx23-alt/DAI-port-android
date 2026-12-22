@@ -255,11 +255,14 @@ def recompiler(check, jobs):
              "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-%d" % API,
              "-DANDROID_STL=c++_static",
              "-DCMAKE_C_FLAGS=" + flags, "-DCMAKE_CXX_FLAGS=" + flags])
-    run([NINJA, "-C", build, "-j", str(jobs), "XenonRecomp"])
+    run([NINJA, "-C", build, "-j", str(jobs), "XenonRecomp", "XenonAnalyse"])
     (OUT / "bin").mkdir(parents=True, exist_ok=True)
     strip = STRIP
     run([strip, "--strip-all", "-o", out, built])
-    say("OK", "bin/xenonrecomp %.1f MB" % (out.stat().st_size / 1e6))
+    # XenonAnalyse too: DA2 Mobile finds the executable's switch tables on the device.
+    run([strip, "--strip-all", "-o", OUT / "bin" / "xenonanalyse",
+         build / "XenonAnalyse" / "XenonAnalyse"])
+    say("OK", "bin/xenonrecomp %.1f MB, bin/xenonanalyse" % (out.stat().st_size / 1e6))
 
 
 def main():

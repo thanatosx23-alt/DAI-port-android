@@ -87,11 +87,11 @@ def entries():
     return sorted(found)
 
 
-# DA2 Mobile: Dragon Age II's configuration (function bounds, switch tables, the expected
+# DA2 Mobile: Dragon Age II's configuration (function bounds and helpers, the expected
 # translation's SHA-256s - addresses and hashes, none of the game) for GameCode's
 # makeDragonAge2, from docs/data/da2-recomp/ into assets/gamecode/da2/.
 DA2_RECIPE = ROOT / "docs" / "data" / "da2-recomp"
-DA2_FILES = ["da2.json", "default.toml", "default_switch_tables.toml"]
+DA2_FILES = ["da2.json", "default.toml"]
 
 
 def stage_da2():
@@ -125,6 +125,11 @@ def main():
     if version_path.is_file() and version_path.read_text().strip() == version and zip_path.is_file():
         print("staged already: toolchain %s (%d files)" % (version, len(files)))
         if not args.check:
+            analyse = TOOLCHAIN / "bin" / "xenonanalyse"
+            staged = STAGE / "jniLibs" / "arm64-v8a" / "libxenonanalyse.so"
+            if analyse.is_file() and (not staged.is_file()
+                                      or staged.stat().st_mtime < analyse.stat().st_mtime):
+                shutil.copy2(analyse, staged)
             stage_da2()
         return 0
     if args.check:
@@ -134,6 +139,8 @@ def main():
     libs.mkdir(parents=True, exist_ok=True)
     shutil.copy2(TOOLCHAIN / "bin" / "llvm", libs / "libllvm.so")
     shutil.copy2(TOOLCHAIN / "bin" / "xenonrecomp", libs / "libxenonrecomp.so")
+    if (TOOLCHAIN / "bin" / "xenonanalyse").is_file():
+        shutil.copy2(TOOLCHAIN / "bin" / "xenonanalyse", libs / "libxenonanalyse.so")
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     part = zip_path.with_suffix(".zip.part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

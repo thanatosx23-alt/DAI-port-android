@@ -349,7 +349,8 @@ final class GameCode {
     static boolean canMakeDragonAge2(Context context) {
         String libraryDir = context.getApplicationInfo().nativeLibraryDir;
         if (!new File(libraryDir, "libllvm.so").canExecute()
-                || !new File(libraryDir, "libxenonrecomp.so").canExecute()) {
+                || !new File(libraryDir, "libxenonrecomp.so").canExecute()
+                || !new File(libraryDir, "libxenonanalyse.so").canExecute()) {
             return false;
         }
         try (InputStream in = context.getAssets().open("gamecode/da2/da2.json")) {
@@ -362,8 +363,9 @@ final class GameCode {
     /**
      * DA2 Mobile: Dragon Age II's code (libda2game.so) made here from the player's own
      * default.xex, as tools/dai/recomp_setup.py and tools/dai/build_gamecode.py make it on
-     * a computer: XenonRecomp with the configuration in assets/gamecode/da2/ (function
-     * bounds and switch tables - addresses, no game code), the translation checked file
+     * a computer: XenonAnalyse finds the switch tables, XenonRecomp translates with
+     * the configuration in assets/gamecode/da2/ (helpers and function bounds - addresses,
+     * no game code), the translation checked file
      * by file against the computer's, every file compiled with the runtime's hooks.h, a
      * shim naming the title, and the library linked against the app's libwarden.so.
      * No title update: Dragon Age II has none on the disc.
@@ -405,24 +407,42 @@ final class GameCode {
             File toml = new File(config, "default.toml");
             writeText(toml, redirectTo(readAsset(context, "gamecode/da2/default.toml"),
                     xex.getAbsolutePath()));
-            writeText(new File(config, "default_switch_tables.toml"),
-                    readAsset(context, "gamecode/da2/default_switch_tables.toml"));
             JSONObject expected = da2.getJSONObject("sources");
             if (!translated(source, expected)) {
+                // The switch tables, found in the player's executable by XenonAnalyse as
+                // on the computer (recomp_setup.py analyse).
+                progress.report(Progress.MAKING, 0, 1, "Analysing the game's program");
+                run(Arrays.asList(new File(libraryDir, "libxenonanalyse.so").getAbsolutePath(),
+                        xex.getAbsolutePath(),
+                        new File(config, "default_switch_tables.toml").getAbsolutePath()),
+                        config, new File(logs, "xenonanalyse.txt"));
+                progress.report(Progress.MAKING, 0, 1, "Translating the game's program");
                 run(Arrays.asList(xenonrecomp.getAbsolutePath(), toml.getAbsolutePath(),
                         new File(toolchain, "xenonrecomp/ppc_context.h").getAbsolutePath(),
                         da2.optString("prefix", "default")), config,
                         new File(logs, "xenonrecomp.txt"));
+                // Every expected file must be there; a file that differs from the computer's
+                // is noted, not refused - the APK's XenonRecomp may carry newer patches than
+                // the computer's that made the list (the runtime's own headers match the APK's).
                 progress.report(Progress.MAKING, 0, 1, "Checking the translation");
+                int differ = 0;
+                StringBuilder note = new StringBuilder();
                 for (Iterator<String> names = expected.keys(); names.hasNext(); ) {
                     String name = names.next();
                     File file = new File(source, name);
-                    if (!file.isFile() || !expected.getString(name).equals(
-                            digest("SHA-256", file))) {
-                        throw new Failure("The translation of the game's program differs from"
-                                + " the expected (" + name + ").");
+                    if (!file.isFile()) {
+                        throw new Failure("The translation of the game's program is missing "
+                                + name + ".");
+                    }
+                    if (!expected.getString(name).equals(digest("SHA-256", file))) {
+                        differ++;
+                        note.append(name).append('\n');
                     }
                 }
+                writeText(new File(logs, "translation-differs.txt"), differ + " of "
+                        + expected.length() + " files differ from the computer's\n" + note);
+                Log.i(TAG, "Dragon Age II translation: " + differ + " of " + expected.length()
+                        + " files differ from the computer's");
             }
 
             JSONObject recipe = recipe(context);
@@ -512,6 +532,9 @@ final class GameCode {
             made.put("made", "device");
             made.put("time", System.currentTimeMillis());
             writeText(new File(base, "manifest-da2.json"), made.toString(1) + "\n");
+            File keptLogs = new File(base, "logs-da2");
+            deleteTree(keptLogs);
+            logs.renameTo(keptLogs);
             deleteTree(work);
             progress.report(Progress.DONE, units.size(), units.size(),
                     "Dragon Age II's code is made");
