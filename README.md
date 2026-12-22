@@ -4,5 +4,5 @@ SHA-256 f84985dd0f7c2b3c332d1f5842b5ab70dc86a09df269a3e6368348777286f4a7
 dai-android-debug-profile.apk: main build + profiler (DAI_PROFILE=1000) + a submission every 64 draws (DAI_SUBMIT_EVERY_DRAWS=64).
 SHA-256 9949ed3220df324704ce518a8db9dae8c70154297b2722970570c76b67268c9d
 
-da2-mobile-debug.apk: DA2 Mobile 0.3.5-alpha (alpha; extracts your own DA2 disc image, DLC and Title Update 3 and makes the game code on the phone; no game files or game code inside). What you need: docs/DA2-MOBILE.md on branch claude/project-thread-v6uwom.
-SHA-256 ee971e350a30f738d90d18b9ff2a485fd7494000bf9a8c0f8e0766a6baf0caac
+da2-mobile-debug.apk: DA2 Mobile 0.3.6-alpha (alpha; extracts your own DA2 disc image, DLC and Title Update 3 and makes the game code on the phone; no game files or game code inside). What you need: docs/DA2-MOBILE.md on branch claude/project-thread-v6uwom.
+SHA-256 f445b4040107b6041697befe3b5064401d81140bb30c7b04361e81b52665e5b9
