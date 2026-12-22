@@ -333,6 +333,10 @@ KNOWN_FUNCTIONS = {
     "f5970c78": [
         (0x82A44DD8, 0x30, "dispatcher + tail-call stubs; else undeclared labels"),
     ],
+    # Dragon Age II patched by Title Update 3 (0.0.3.2): the same dispatcher, moved.
+    "4902c800": [
+        (0x82A476C8, 0x30, "dispatcher + tail-call stubs; else undeclared labels"),
+    ],
 }
 
 

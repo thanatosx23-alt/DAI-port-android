@@ -1,0 +1,41 @@
+# default.xex: a starting configuration made by tools/dai/recomp_setup.py config.
+# sha1 4902c8003a7f1f5e21d433b5861fe9d42678635e, version 0.0.3.2, image 82000000 + 0xE70000.
+# Phase 1 (docs/DAI-PLAN.md) corrects it by hand as recompiles fail.
+[main]
+file_path = "../xex/default.xex"
+out_directory_path = "../ppc/default"
+switch_table_file_path = "default_switch_tables.toml"
+
+# All off until a recompilation runs. skip_lr stays off for good: the exception
+# search (warden_seh.cc) reads the return addresses translated code saves.
+skip_lr = false
+skip_msr = false
+ctr_as_local = false
+xer_as_local = false
+reserved_as_local = false
+cr_as_local = false
+non_argument_as_local = false
+non_volatile_as_local = false
+
+# Register save and restore helpers, found by their instruction runs.
+restgprlr_14_address = 0x82AD7E70
+savegprlr_14_address = 0x82AD7E20
+restfpr_14_address = 0x82AD88AC
+savefpr_14_address = 0x82AD8860
+restvmx_14_address = 0x82ADBE68
+savevmx_14_address = 0x82ADBBD0
+restvmx_64_address = 0x82ADBEFC
+savevmx_64_address = 0x82ADBC64
+
+# The C runtime's setjmp and longjmp (find_jumps): XenonRecomp makes calls to them
+# host setjmp/longjmp on a jmp_buf in guest memory.
+setjmp_address = 0x82AE1110
+longjmp_address = 0x82AE0CE0
+
+invalid_instructions = [
+    { data = 0x00000000, size = 4 }, # padding
+]
+functions = [
+    { address = 0x82A476C8, size = 0x30 }, # dispatcher + its tail-call stubs (disc 0x82A44DD8; same 0x30 bytes, unique match)
+    { address = 0x82AD8AC0, size = 0xA0 }, # memset incl. its tail (bdzlr split); blr at 0x82AD8B5C (disc 0x82AD5B70)
+]

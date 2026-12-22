@@ -12,7 +12,7 @@ from it on the phone. Status: **alpha**, tested on a Galaxy Z Fold5 (Snapdragon 
 | Disc | The USA disc, multi-language: English, French, German, Spanish, Italian, Polish, Russian (redump name `Dragon Age II (USA) (En,Fr,De,Es,It,Pl,Ru)`) |
 | As | A disc image, `.iso` (about 7.8 GB), dumped from your own disc |
 | Check | Title ID `4541090B`, media ID `14F3A730`, `default.xex` SHA-1 `f5970c78d37e254e00dd544647113b9b83ccb2af` |
-| Title update | None needed |
+| Title update | **Title Update 3** for that disc, recommended: Legacy and Mark of the Assassin need it (they ask for game version 1.02). The package for media `14F3A730` (`tu00000002_00000000`, 12,230,656 bytes; its `default.xexp` SHA-1 `f0df7992187e66e1c2eaa1e7c88babbb17b6d606`). Without it the game runs, minus those two DLC. |
 
 Only this disc works for now. The game's code is translated from that exact
 `default.xex`, so the Build step checks it and stops with "The disc's default.xex is not
@@ -34,8 +34,14 @@ inside a `.zip` or `.7z` has to be unpacked first. Packages for other games are 
    extracted into the app's storage, which takes a few minutes. Leave about 15 GB free:
    6.4 GB for the game, 2 GB for the DLC, and room to build.
 3. **Downloadable content** (optional): choose your DLC packages.
-4. **Build**: makes the game's code (`libda2game.so`, about 63 MB) from your disc. It
+4. **Title update 3** (recommended): choose the title update package for your disc. Title
+   update downloads often hold two packages, one per disc version: the app takes the one
+   for media `14F3A730` and says so if you choose the other. Unzip it first.
+5. **Build**: makes the game's code (`libda2game.so`, about 63 MB) from your disc. It
    happens once and takes about ten minutes. Keep the phone charging.
-5. **Launch Dragon Age II**.
+6. **Launch Dragon Age II**.
+
+Adding the title update after building shows **Build again**: the code is made once more
+from the updated game.
 
 The disc image itself isn't needed after step 2; you can delete it.
