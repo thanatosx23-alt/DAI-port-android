@@ -750,10 +750,10 @@ final class OptionsPanel {
                 // No Ultimate Edition disc 2 (an Origins row; Gavin, 2026-12-19): in DA2
                 // Mobile the row installs Dragon Age II's DLC packages.
                 || (row == ULTIMATE_ROW && !GameData.isDragonAge2App(context))
-                // DA2 Mobile: no Language row - it switches Origins' talk tables (Gavin,
-                // 2026-12-22).
+                // DA2 Mobile: no cheat rows - they run Origins' own debug scripts (Gavin,
+                // 2026-12-22). Language stays: Dragon Age II takes it (XGetLanguage).
                 || (row >= FIRST_OPTION && row < photoRow && GameData.isDragonAge2App(context)
-                        && options[row - FIRST_OPTION].file.equals("language"))
+                        && options[row - FIRST_OPTION].file.startsWith("cheat-"))
                 || (row == APP_UPDATE_ROW && (!preLaunch || launch.appUpdateName.isEmpty()))
                 || (row == RELEASES_ROW && (!preLaunch || BuildConfig.SOURCE_URL.isEmpty()))
                 || (row == photoRow && preLaunch)
