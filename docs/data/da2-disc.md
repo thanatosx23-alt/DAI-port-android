@@ -6,7 +6,7 @@ Structure only (IDs, sizes, counts); no game material. Read 2026-12-19 with
 ## Disc (USA, En/Fr/De/Es/It/Pl/Ru)
 
 - Image 7,838,695,424 bytes, XGD2, game partition at 0xFD90000.
-- `default.xex`: 14,397,440 bytes, SHA-1 f5970c78d37e254e00dd544647113b9b83ccb2a,
+- `default.xex`: 14,397,440 bytes, SHA-1 f5970c78d37e254e00dd544647113b9b83ccb2af,
   media ID 14F3A730, title ID 4541090B, version 0.0.0.2 (base 0.0.0.2), disc 1 of 1,
   17 optional headers.
 - It is the only executable: DA2 is a single-module title (Inquisition has four).

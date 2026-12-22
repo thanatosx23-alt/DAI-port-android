@@ -907,7 +907,12 @@ public final class GameActivity extends Activity {
                     + " disc image again to carry on where it stopped.";
         } else {
             state.imageValue = "Choose…";
-            state.imageDetail = note + "Your Dragon Age: Origins disc image (.iso). Its files"
+            state.imageDetail = GameData.isDragonAge2App(this)
+                    ? note + "Your Dragon Age II disc image (.iso) - the Xbox 360 disc,"
+                            + " USA/multi-language (En, Fr, De, Es, It, Pl, Ru). Its files are"
+                            + " extracted once into the app's storage - about 6.4 GB, a few"
+                            + " minutes."
+                    : note + "Your Dragon Age: Origins disc image (.iso). Its files"
                     + " are extracted once into the app's storage - about 6.4 GB, a few"
                     + " minutes.";
         }
@@ -1033,18 +1038,42 @@ public final class GameActivity extends Activity {
                     + ". Keep the device charging.";
         }
         state.ready = extracted && usableUpdate && codeReady;
-        if (GameData.isInquisition(this)) {
-            // Phase 3: copied from a computer - ready once the game code is in - or, in an
-            // APK with the compiler in it, made here from the disc's default.xex.
+        if (GameData.isInquisition(this) || GameData.isDragonAge2App(this)) {
+            // Phase 3: extracted from the player's disc image (or copied from a computer) -
+            // ready once the game code is in - made here from the disc's default.xex in an
+            // APK with the compiler in it.
+            boolean daFiles = GameData.isInquisition(this);
+            extracted = extracted && daFiles;
             boolean code = GameData.inquisitionCode(this).isFile();
             boolean canMake = GameCode.canMakeDragonAge2(this);
-            state.canBuild = canMake && !code && !codeRunning && !codeStarting && !filesBusy;
-            state.imageValue = "Copied";
-            state.imageDetail = "Dragon Age II's files, copied into the app's folder"
-                    + " from a computer.";
+            state.canBuild = canMake && extracted && !code && !codeRunning && !codeStarting
+                    && !filesBusy;
+            if (extracted) {
+                state.imageValue = "In place";
+                state.imageDetail = note + "Dragon Age II's files are in the app's storage."
+                        + " Choosing the disc image again checks them: files already whole"
+                        + " are kept.";
+            }
+            if (ultimateInstalling) {
+                long[] dlc = NativeBridge.dlcProgress();
+                long done = dlc != null && dlc.length > 1 ? dlc[0] : 0;
+                long total = dlc != null && dlc.length > 1 ? dlc[1] : 0;
+                state.ultimateValue = "Installing " + (total > 0 ? done * 100 / total : 0) + "%";
+                state.ultimateDetail = String.format(java.util.Locale.ROOT,
+                        "Installing Dragon Age II's downloadable content: %.2f of %.2f GB.",
+                        done / 1e9, total / 1e9);
+            } else {
+                state.ultimateValue = packs > 0 ? packs + " installed" : "Choose…";
+                state.ultimateDetail = note + (packs > 0 ? "Installed. " : "") + "Optional:"
+                        + " your Xbox 360 Dragon Age II DLC packages (the files from a"
+                        + " console's Content\\0000000000000000\\4541090B\\00000002 folder -"
+                        + " Legacy, Mark of the Assassin, The Exiled Prince, the item packs)."
+                        + " Long-press to choose several at once.";
+            }
             state.updateValue = "Not needed";
             state.updateDetail = "Dragon Age II needs no title update.";
-            state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
+            state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done"
+                    : canMake ? "not yet" : "missing";
             state.buildDetail = code ? "The game's code (libda2game.so) is in place."
                     : "Copy libda2game.so (tools/dai/build_gamecode.py --title da2) into the app's folder,"
                     + " files/gamecode/, then open the app again.";
@@ -1054,22 +1083,28 @@ public final class GameActivity extends Activity {
                     long total = making != null && codeRunning ? Long.parseLong(making[2]) : 1;
                     state.buildValue = "building " + (total > 0 ? done * 100 / total : 0) + "%";
                     state.buildDetail = "Making Dragon Age II's code from your disc, for this"
-                            + " device - once, about half an hour"
+                            + " device - once, about ten minutes"
                             + (making != null && codeRunning ? ": " + making[3].trim() : "")
                             + ". You can put the app away meanwhile; keep the device charging.";
                 } else if (codeFailed) {
                     state.buildValue = "failed";
                     state.buildDetail = (making != null ? making[3].trim()
                             : "The game's code could not be made.") + " Choose Build to try again.";
+                } else if (!extracted || filesBusy) {
+                    state.buildValue = "not yet";
+                    state.buildDetail = "Makes Dragon Age II's code from your disc, once."
+                            + " First the disc image (above)"
+                            + (filesBusy ? ": it is being extracted." : ".");
                 } else {
                     state.buildValue = "Start";
                     state.buildDetail = "Makes Dragon Age II's code from your disc's"
-                            + " default.xex, for this device - once, about half an hour."
+                            + " default.xex, for this device - once, about ten minutes."
                             + " Keep the device charging.";
                 }
             }
-            state.ready = extracted && code && !inquisitionPreparing;
+            state.ready = extracted && code && !inquisitionPreparing && !filesBusy;
             state.launchDetail = state.ready ? "Starts Dragon Age II."
+                    : !extracted ? "Once your Dragon Age II disc image is in (Disc image, below)."
                     : "Once the game's code is in (Build, below).";
             state.status = state.ready ? "Ready" : "Setting up";
             return state;
@@ -1458,7 +1493,7 @@ public final class GameActivity extends Activity {
             }
         }
         titleUpdate = GameData.titleUpdate(this);
-        boolean needUpdate = titleUpdate == null;
+        boolean needUpdate = titleUpdate == null && !GameData.isDragonAge2App(this);
         // The title loads as the game launches; for the report alone (`--ez boot false`)
         // at once, so the report says how the load went.
         boolean reportOnly = !preLaunch && !bootWanted;
@@ -1627,8 +1662,45 @@ public final class GameActivity extends Activity {
      * (about 4.6 GB), the row showing the progress; the standalone disc's Awakening package,
      * if any, taken away after, disc 2's carrying the same add-in.
      */
+    private void takeDragonAge2Dlc(final List<Uri> uris) {
+        ultimateInstalling = true;
+        pickNote = "";
+        new Thread(() -> {
+            StringBuilder verdicts = new StringBuilder();
+            for (Uri uri : uris) {
+                String verdict = GameData.installDlc(GameActivity.this, uri);
+                Log.i(TAG, "pre-launch: DA2 DLC - " + verdict);
+                verdicts.append(verdicts.length() > 0 ? " " : "").append(verdict);
+            }
+            final String all = verdicts.toString();
+            handler.post(() -> {
+                ultimateInstalling = false;
+                pickNote = all;
+                if (preLaunch) {
+                    optionsPanel.setLaunchState(launchState());
+                }
+            });
+        }, "dlc-install").start();
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!ultimateInstalling) {
+                    return;
+                }
+                if (preLaunch) {
+                    optionsPanel.setLaunchState(launchState());
+                }
+                handler.postDelayed(this, 500);
+            }
+        });
+    }
+
     private void takeUltimatePick(List<Uri> uris) {
         if (ultimateInstalling) {
+            return;
+        }
+        if (!uris.isEmpty() && GameData.isDragonAge2App(this)) {
+            takeDragonAge2Dlc(uris);
             return;
         }
         if (uris.isEmpty()) {

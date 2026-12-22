@@ -379,7 +379,9 @@ final class OptionsPanel {
         names[RELEASES_ROW].setText("See releases on GitHub");
         names[BUILD_ROW].setText("Build");
         names[IMAGE_ROW].setText("Disc image (.iso)");
-        names[ULTIMATE_ROW].setText("Ultimate Edition disc 2 (.iso)");
+        // DA2 Mobile: the row installs Dragon Age II's DLC packages instead.
+        names[ULTIMATE_ROW].setText(GameData.isDragonAge2App(context)
+                ? "Downloadable content (Xbox 360 packages)" : "Ultimate Edition disc 2 (.iso)");
         // PLAN 12.3 (the owner, 2026-11-02): disc 2 carries Title Update 6.
         names[UPDATE_ROW].setText("Title update 7 (optional, recommended)");
         names[LOSSLESS_ROW].setText("Lossless Scaling (Lossless.dll)");
@@ -744,8 +746,9 @@ final class OptionsPanel {
         return tabOfRow(row) != tab
                 || (row < FIRST_OPTION && !preLaunch)
                 || groupClosed(row)
-                // DA2 Mobile: no Ultimate Edition disc 2 (an Origins row; Gavin, 2026-12-19).
-                || row == ULTIMATE_ROW
+                // No Ultimate Edition disc 2 (an Origins row; Gavin, 2026-12-19): in DA2
+                // Mobile the row installs Dragon Age II's DLC packages.
+                || (row == ULTIMATE_ROW && !GameData.isDragonAge2App(context))
                 || (row == APP_UPDATE_ROW && (!preLaunch || launch.appUpdateName.isEmpty()))
                 || (row == RELEASES_ROW && (!preLaunch || BuildConfig.SOURCE_URL.isEmpty()))
                 || (row == photoRow && preLaunch)
@@ -848,7 +851,7 @@ final class OptionsPanel {
         if (selected == IMAGE_ROW || selected == ULTIMATE_ROW || selected == UPDATE_ROW
                 || selected == LOSSLESS_ROW) {
             Log.i(TAG, "options: choose the " + (selected == IMAGE_ROW ? "disc image"
-                    : selected == ULTIMATE_ROW ? "Ultimate Edition's disc 2"
+                    : selected == ULTIMATE_ROW ? "downloadable content"
                     : selected == UPDATE_ROW ? "title update" : "Lossless.dll"));
             host.onPickFile(selected == IMAGE_ROW ? PICK_IMAGE
                     : selected == ULTIMATE_ROW ? PICK_ULTIMATE

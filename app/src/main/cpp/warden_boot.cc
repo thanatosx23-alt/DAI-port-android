@@ -78,7 +78,9 @@ int TitleUpdateOfPatch(uint64_t size) {
 // (TU6's image is 0x13F0000 bytes, TU7's 0x1400000): the image must be patched by the
 // same one. 0 when the game's code is not loaded - then 7 is preferred.
 int TitleUpdateOfGameCode() {
-  if (!warden::game::Loaded()) {
+  // Inquisition's and Dragon Age II's code is made from the disc's own executable.
+  if (!warden::game::Loaded() || warden::game::IsInquisition() ||
+      warden::game::IsDragonAge2()) {
     return 0;
   }
   return warden::game::ImageSize() == 0x13F0000 ? 6 : 7;

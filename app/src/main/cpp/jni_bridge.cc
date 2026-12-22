@@ -167,9 +167,11 @@ jboolean ExtractBegin(JNIEnv* env, jclass, jint iso_fd, jstring destination) {
 }
 
 // PLAN 10.10: a downloadable content package, or the packages in a disc image.
-jstring InstallDlc(JNIEnv* env, jclass, jint fd, jstring content_dir, jstring title_update) {
+jstring InstallDlc(JNIEnv* env, jclass, jint fd, jstring content_dir, jstring title_update,
+                   jint title_id) {
   return env->NewStringUTF(warden::dlc::Install(fd, ToStdString(env, content_dir),
-                                                ToStdString(env, title_update))
+                                                ToStdString(env, title_update),
+                                                uint32_t(title_id))
                                .c_str());
 }
 
@@ -483,7 +485,7 @@ const JNINativeMethod kMethods[] = {
     {"padReport", "()Ljava/lang/String;", reinterpret_cast<void*>(PadReport)},
     {"extractBegin", "(ILjava/lang/String;)Z", reinterpret_cast<void*>(ExtractBegin)},
     {"extractProgress", "()[J", reinterpret_cast<void*>(ExtractProgress)},
-    {"installDlc", "(ILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+    {"installDlc", "(ILjava/lang/String;Ljava/lang/String;I)Ljava/lang/String;",
      reinterpret_cast<void*>(InstallDlc)},
     {"dlcProgress", "()[J", reinterpret_cast<void*>(DlcProgress)},
     {"titleUpdatePatch", "(Ljava/lang/String;Ljava/lang/String;)Z",

@@ -5,6 +5,9 @@ menu, gets through character creation, loads Frostback Mountains and plays the o
 cinematic into the first area (lighting still wrong). **Nothing runs on Android yet.**
 See [`docs/DAI-PLAN.md`](docs/DAI-PLAN.md) for where each phase stands.
 
+**Dragon Age II (DA2 Mobile, alpha):** plays on Android from your own Xbox 360 disc. See
+[`docs/DA2-MOBILE.md`](docs/DA2-MOBILE.md) for the game version you need and how to set it up.
+
 A fork of [Dragon Age Origins Recomp Android Duo](https://github.com/mabencs/Dragon-Age-Origins-Recomp-Android-Duo),
 a static-recompilation port of the Xbox 360 *Dragon Age: Origins* to Android. This fork
 asks whether the same approach can carry the Xbox 360 *Dragon Age: Inquisition*, and

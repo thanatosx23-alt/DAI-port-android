@@ -165,9 +165,12 @@ final class NativeBridge {
      * copied whole to {@code titleUpdatePath} (empty for none). Slow for large packages:
      * call it off the UI thread. Native owns and closes {@code fd}.
      *
+     * @param titleId       whose packages are taken (Origins 0x454108C0, Dragon Age II
+     *                      0x4541090B); another title's are passed over
      * @return what happened, in words for the launch screen
      */
-    static native String installDlc(int fd, String contentDir, String titleUpdatePath);
+    static native String installDlc(int fd, String contentDir, String titleUpdatePath,
+            int titleId);
 
     /**
      * PLAN 12.5: the title update package's default.xexp written to {@code outPath}, for

@@ -107,6 +107,21 @@ final class GameCode {
 
     /** The owner (2026-11-02), for reports: the title update the game's code was made from. */
     static String madeFrom(Context context) {
+        if (GameData.isInquisition(context) || GameData.isDragonAge2App(context)) {
+            // Dragon Age II's code: made here (manifest-da2.json) or copied from a computer.
+            if (!GameData.inquisitionCode(context).isFile()) {
+                return "not made";
+            }
+            try {
+                JSONObject made = new JSONObject(readText(new File(dir(context),
+                        "manifest-da2.json")));
+                return "Dragon Age II, made on the " + made.optString("made", "?")
+                        + (made.optString("abi").equals(abi(context)) ? ""
+                                : ", for another app version");
+            } catch (Exception e) {
+                return "Dragon Age II, copied in (no manifest)";
+            }
+        }
         try {
             JSONObject made = new JSONObject(readText(manifest(context)));
             return "made from Title Update " + made.getInt("tu") + " ("

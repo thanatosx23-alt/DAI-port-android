@@ -62,6 +62,8 @@ final class GameData {
 
     /** Dragon Age: Origins, as the STFS header and the XEX2 header both record it. */
     private static final int TITLE_ID = 0x454108C0;
+    /** Dragon Age II, from its disc's XEX2 header and its DLC packages' STFS headers. */
+    static final int DA2_TITLE_ID = 0x4541090B;
     /** STFS content type for a title update. */
     private static final int CONTENT_TITLE_UPDATE = 0x000B0000;
     private static final int STFS_CONTENT_TYPE = 0x344;
@@ -78,6 +80,22 @@ final class GameData {
      * @return true when the copied files are an Inquisition game folder: the launcher
      *     then starts it as it is, without the Origins disc, title update or Build steps
      */
+    /**
+     * DA2 Mobile (applicationId dev./prod.da2recompandroid.duo): this app is Dragon Age II's,
+     * so its disc image is DA2's, even before anything is extracted.
+     */
+    static boolean isDragonAge2App(Context context) {
+        return context.getPackageName().contains("da2recompandroid");
+    }
+
+    /**
+     * Where DA2's downloadable content goes: the shared folder's content/00000002/, beside
+     * gamedata/, which the runtime mounts (warden_runtime.cc, WARDEN_PACKAGES_DIR).
+     */
+    static File dragonAge2DlcFolder(Context context) {
+        return new File(context.getExternalFilesDir(null), "content/00000002");
+    }
+
     static boolean isInquisition(Context context) {
         File dir = destination(context);
         // DA2 Mobile: Dragon Age II's disc root (default.xex and modules/campaign_base/;
@@ -160,13 +178,26 @@ final class GameData {
      *
      * @return 2 for Origins, 1 for another Dragon Age disc, 0 for anything else
      */
-    private static int rankFile(File image) {
+    /**
+     * The native rank (2 Origins, 1 another Dragon Age disc), or in DA2 Mobile 2 for Dragon
+     * Age II's disc and 0 for any other.
+     */
+    private static int rank(Context context, int[] identity) {
+        if (identity == null || identity.length < 4) {
+            return 0;
+        }
+        if (isDragonAge2App(context)) {
+            return identity[0] == 1 && identity[1] == DA2_TITLE_ID ? 2 : 0;
+        }
+        return identity[3];
+    }
+
+    private static int rankFile(Context context, File image) {
         try {
             ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(
                     image, ParcelFileDescriptor.MODE_READ_ONLY);
             // Native closes the descriptor - see NativeBridge.imageIdentity.
-            int[] identity = NativeBridge.imageIdentity(descriptor.detachFd());
-            return identity != null && identity.length >= 4 ? identity[3] : 0;
+            return rank(context, NativeBridge.imageIdentity(descriptor.detachFd()));
         } catch (Exception e) {
             Log.w(TAG, "cannot identify " + image.getName() + ": " + e.getMessage());
             return 0;
@@ -179,8 +210,7 @@ final class GameData {
             if (descriptor == null) {
                 return 0;
             }
-            int[] identity = NativeBridge.imageIdentity(descriptor.detachFd());
-            return identity != null && identity.length >= 4 ? identity[3] : 0;
+            return rank(context, NativeBridge.imageIdentity(descriptor.detachFd()));
         } catch (Exception e) {
             Log.w(TAG, "cannot identify " + uri + ": " + e.getMessage());
             return 0;
@@ -217,7 +247,7 @@ final class GameData {
                 if (!entry.isFile() || !entry.getName().toLowerCase().endsWith(".iso")) {
                     continue;
                 }
-                int rank = rankFile(entry);
+                int rank = rankFile(context, entry);
                 if (rank > bestRank) {
                     bestRank = rank;
                     best = entry;
@@ -348,7 +378,11 @@ final class GameData {
             }
 
             int rank = rankUri(context, uri);
-            if (rank == 2) {
+            if (rank == 2 && isDragonAge2App(context)) {
+                picked.verdicts.add(label + "\n    disc image - Dragon Age II");
+            } else if (rank == 0 && isDragonAge2App(context)) {
+                picked.verdicts.add(label + "\n    not Dragon Age II's disc image");
+            } else if (rank == 2) {
                 picked.verdicts.add(label + "\n    disc image - Dragon Age: Origins");
             } else if (rank == 1) {
                 picked.verdicts.add(label + "\n    disc image - Dragon Age, but not the"
@@ -683,9 +717,13 @@ final class GameData {
             if (descriptor == null) {
                 return "A file could not be opened.";
             }
+            if (isDragonAge2App(context)) {
+                return NativeBridge.installDlc(descriptor.detachFd(),
+                        dragonAge2DlcFolder(context).getAbsolutePath(), "", DA2_TITLE_ID);
+            }
             return NativeBridge.installDlc(descriptor.detachFd(),
                     dlcFolder(context).getAbsolutePath(),
-                    disc2TitleUpdate(context).getAbsolutePath());
+                    disc2TitleUpdate(context).getAbsolutePath(), TITLE_ID);
         } catch (Exception e) {
             Log.e(TAG, "cannot open " + uri, e);
             return "A file could not be opened.";
@@ -697,7 +735,8 @@ final class GameData {
      * installed from mods (mod-&lt;id&gt;, PLAN 10.19), which the Mods page lists.
      */
     static int dlcCount(Context context) {
-        File[] entries = dlcFolder(context).listFiles();
+        File[] entries = (isDragonAge2App(context) ? dragonAge2DlcFolder(context)
+                : dlcFolder(context)).listFiles();
         int count = 0;
         if (entries != null) {
             for (File entry : entries) {

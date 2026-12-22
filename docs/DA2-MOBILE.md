@@ -1,0 +1,41 @@
+# DA2 Mobile: what you need
+
+DA2 Mobile runs the Xbox 360 *Dragon Age II* on an Android phone. The app contains no
+game files and no game code: you bring your own disc, and the app makes the game's code
+from it on the phone. Status: **alpha**, tested on a Galaxy Z Fold5 (Snapdragon 8 Gen 2).
+
+## The game version you need
+
+| | |
+|---|---|
+| Game | *Dragon Age II*, **Xbox 360** (not the PC or PS3 release) |
+| Disc | The USA disc, multi-language: English, French, German, Spanish, Italian, Polish, Russian (redump name `Dragon Age II (USA) (En,Fr,De,Es,It,Pl,Ru)`) |
+| As | A disc image, `.iso` (about 7.8 GB), dumped from your own disc |
+| Check | Title ID `4541090B`, media ID `14F3A730`, `default.xex` SHA-1 `f5970c78d37e254e00dd544647113b9b83ccb2af` |
+| Title update | None needed |
+
+Only this disc works for now. The game's code is translated from that exact
+`default.xex`, so the Build step checks it and stops with "The disc's default.xex is not
+the supported one" on any other release. A disc that reads as another game is refused when
+you choose it.
+
+## Downloadable content (optional)
+
+The Xbox 360 DLC packages for *Dragon Age II* (title `4541090B`), as the files from a
+console's `Content\0000000000000000\4541090B\00000002\` folder: Legacy, Mark of the
+Assassin, The Exiled Prince, The Black Emporium and the item packs. Choose them in
+**Downloadable content (Xbox 360 packages)**; long-press to choose several. A package still
+inside a `.zip` or `.7z` has to be unpacked first. Packages for other games are passed over.
+
+## Setting up
+
+1. Install the APK and open it.
+2. **Disc image (.iso)**: choose your DA2 disc image. Its 4,286 files (6.4 GB) are
+   extracted into the app's storage, which takes a few minutes. Leave about 15 GB free:
+   6.4 GB for the game, 2 GB for the DLC, and room to build.
+3. **Downloadable content** (optional): choose your DLC packages.
+4. **Build**: makes the game's code (`libda2game.so`, about 63 MB) from your disc. It
+   happens once and takes about ten minutes. Keep the phone charging.
+5. **Launch Dragon Age II**.
+
+The disc image itself isn't needed after step 2; you can delete it.
