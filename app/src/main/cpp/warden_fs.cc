@@ -312,7 +312,12 @@ std::optional<GuestLocation> ParseGuestPath(std::string_view path) {
     location.volume = fmt::format("|content{:08x}", content->type);  // '|': no title's root
     {
       std::lock_guard<std::mutex> lock(g_mounts_mutex);
-      g_mounts.try_emplace(location.volume, fmt::format("{}/content/{:08X}", files, content->type));
+      // Inquisition's install packages may sit beside the game's data instead
+      // (WARDEN_PACKAGES_DIR, warden_runtime.cc); as XamContentCreateEnumerator lists them.
+      const char* packages = content->type == 2 ? std::getenv("WARDEN_PACKAGES_DIR") : nullptr;
+      g_mounts.try_emplace(location.volume,
+                           packages ? std::string(packages)
+                                    : fmt::format("{}/content/{:08X}", files, content->type));
     }
     if (!content->name.empty()) {
       location.components.push_back(content->name);

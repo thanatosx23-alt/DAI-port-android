@@ -22,9 +22,12 @@
 // presenter to the window once this starts.
 
 #include "warden_gpu.h"
+#include "warden_game_library.h"
 
 #include <android/data_space.h>
 #include <android/native_window.h>
+#include <dlfcn.h>
+#include <unwind.h>
 #include <linux/futex.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -104,8 +107,96 @@ extern "C" void warden_gpu_submit_note(double milliseconds) {
 extern "C" void warden_gpu_present_note(double milliseconds) {
   AddTime(g_gpu_presents, g_gpu_present_ms, g_gpu_present_max_ms, milliseconds);
 }
+// DAI_GPU_WAIT_SITES=1 (a diagnostic): each host wait for the GPU is charged to the
+// code that waited - the first return addresses above the wait, as offsets in the
+// library that holds them - and the status line lists the costliest, for working out
+// which readback, query or flush makes the command processor stand still each frame.
+namespace {
+struct WaitSite {
+  std::array<uintptr_t, 4> pcs{};
+  uint32_t count = 0;
+  double ms = 0.0;
+};
+std::mutex g_wait_sites_mutex;
+std::vector<WaitSite> g_wait_sites;
+struct WaitUnwind {
+  std::array<uintptr_t, 6> pcs{};
+  int depth = 0;
+};
+_Unwind_Reason_Code WaitUnwindStep(struct _Unwind_Context* context, void* argument) {
+  auto* unwind = static_cast<WaitUnwind*>(argument);
+  if (unwind->depth >= int(unwind->pcs.size())) {
+    return _URC_END_OF_STACK;
+  }
+  unwind->pcs[unwind->depth++] = _Unwind_GetIP(context);
+  return _URC_NO_REASON;
+}
+bool WaitSitesOn() {
+  static const bool on = [] {
+    const char* value = getenv("DAI_GPU_WAIT_SITES");
+    return value && value[0] && strcmp(value, "0") != 0;
+  }();
+  return on;
+}
+void NoteWaitSite(double milliseconds) {
+  WaitUnwind unwind;
+  _Unwind_Backtrace(WaitUnwindStep, &unwind);
+  WaitSite key;
+  // Frame 0 is this function, 1 the wait note: the waiter starts at 2.
+  for (int i = 0; i < 4 && i + 2 < unwind.depth; ++i) {
+    key.pcs[i] = unwind.pcs[i + 2];
+  }
+  std::lock_guard<std::mutex> lock(g_wait_sites_mutex);
+  for (WaitSite& site : g_wait_sites) {
+    if (site.pcs == key.pcs) {
+      ++site.count;
+      site.ms += milliseconds;
+      return;
+    }
+  }
+  if (g_wait_sites.size() < 64) {
+    key.count = 1;
+    key.ms = milliseconds;
+    g_wait_sites.push_back(key);
+  }
+}
+std::string FormatWaitPc(uintptr_t pc) {
+  if (!pc) {
+    return "-";
+  }
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fbase) {
+    const char* file = info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
+    return fmt::format("{}+{:X}", file ? file + 1 : (info.dli_fname ? info.dli_fname : "?"),
+                       pc - reinterpret_cast<uintptr_t>(info.dli_fbase));
+  }
+  return fmt::format("{:X}", pc);
+}
+std::string TakeWaitSites() {
+  std::vector<WaitSite> sites;
+  {
+    std::lock_guard<std::mutex> lock(g_wait_sites_mutex);
+    sites.swap(g_wait_sites);
+  }
+  std::sort(sites.begin(), sites.end(),
+            [](const WaitSite& a, const WaitSite& b) { return a.ms > b.ms; });
+  std::string out;
+  for (size_t i = 0; i < sites.size() && i < 8; ++i) {
+    out += fmt::format("{}[{} waits {:.1f} ms:", out.empty() ? "" : " ", sites[i].count,
+                       sites[i].ms);
+    for (uintptr_t pc : sites[i].pcs) {
+      out += " " + FormatWaitPc(pc);
+    }
+    out += "]";
+  }
+  return out;
+}
+}  // namespace
 extern "C" void warden_gpu_wait_note(double milliseconds) {
   g_gpu_waits.fetch_add(1, std::memory_order_relaxed);
+  if (WaitSitesOn()) {
+    NoteWaitSite(milliseconds);
+  }
   double total = g_gpu_wait_ms.load(std::memory_order_relaxed);
   while (!g_gpu_wait_ms.compare_exchange_weak(total, total + milliseconds)) {
   }
@@ -496,6 +587,12 @@ void StatusLoop() {
       line += fmt::format("; GPU waits {} for {:.1f} ms (longest {:.1f})",
                           g_gpu_waits.exchange(0), g_gpu_wait_ms.exchange(0.0),
                           g_gpu_wait_max_ms.exchange(0.0));
+      if (WaitSitesOn()) {
+        const std::string sites = TakeWaitSites();
+        if (!sites.empty()) {
+          XELOGI("GPU wait sites, the last tick: {}", sites);
+        }
+      }
       line += fmt::format("; passes {}, barriers {} ({} image, {} buffer)",
                           g_gpu_passes.exchange(0), g_gpu_barriers.exchange(0),
                           g_gpu_image_barriers.exchange(0), g_gpu_buffer_barriers.exchange(0));
@@ -619,11 +716,13 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
   // after this swap - shaders, render targets, textures, the resolves and the swap -
   // under the "FT" prefix. Bring-up only; ten seconds in, once the title is past
   // its first screens.
+  // Only when asked for: Inquisition's default trace at swap 600 fell on its menus or
+  // a load and left black 32-pixel columns over the 3D scene for the whole session
+  // (the Hinterlands' "stripes", 2026-12-18); traced 2 minutes into play it did not.
   if (!getenv("DAO_GPU_FRAME_TRACE")) {
-    // The swap to trace: files/trace-swap holds a number, else 600 (about 10 s).
     // files/trace-swap: a swap number, or "busy" for the first frame after one with
     // 60 or more draws (the first frame of a fuller scene, wherever it falls).
-    std::string swap = "600";
+    std::string swap = warden::game::IsInquisition() ? "" : "600";
     if (FILE* file = fopen((capture_dir + "/trace-swap").c_str(), "r")) {
       char word[16] = {};
       if (fscanf(file, "%15s", word) == 1 && word[0]) {
@@ -631,7 +730,9 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
       }
       fclose(file);
     }
-    setenv("DAO_GPU_FRAME_TRACE", swap.c_str(), 0);
+    if (!swap.empty()) {
+      setenv("DAO_GPU_FRAME_TRACE", swap.c_str(), 0);
+    }
   }
   // files/probe.txt's ranges are also the ranges whose GPU uploads are always logged
   // ("FT upload" lines, see UploadLogged in dao_frame_trace.h).
@@ -752,6 +853,29 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     if (fscanf(file, "%15s", word) == 1 && strcmp(word, "fast") == 0) {
       setenv("DAO_HACK_NO_MUL_ZERO", "ieee", 0);
       XELOGI("GPU: shader math fast - IEEE multiplication (files/shader-math)");
+    }
+    fclose(file);
+  }
+  // DAI (Phase 3): files/env-overrides - NAME=VALUE lines set before everything else
+  // (they win over the defaults below), for one-run tests without a new build, such
+  // as DAO_HACK_3D_SWAP_RB=0.
+  if (FILE* file = fopen((capture_dir + "/env-overrides").c_str(), "r")) {
+    char line[256];
+    while (fgets(line, sizeof(line), file)) {
+      std::string text(line);
+      while (!text.empty() && (text.back() == '\n' || text.back() == '\r' ||
+                               text.back() == ' ')) {
+        text.pop_back();
+      }
+      const size_t equals = text.find('=');
+      if (text.empty() || text[0] == '#' || equals == std::string::npos ||
+          equals == 0) {
+        continue;
+      }
+      const std::string name = text.substr(0, equals);
+      const std::string value = text.substr(equals + 1);
+      setenv(name.c_str(), value.c_str(), 1);
+      XELOGW("GPU: files/env-overrides sets {}={}", name, value);
     }
     fclose(file);
   }
@@ -915,6 +1039,72 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
         cvars::vulkan_sparse_shared_memory = false;
       }
     }
+  }
+  if (warden::game::IsInquisition()) {
+    // Inquisition (docs/DAI-PLAN.md, Phase 3), as the desktop host runs it
+    // (tools/dai/host/dai_host_gpu.cc):
+    //   - memexported data reaches guest memory: DA3.Main starts some jobs from the
+    //     GPU (a draw memexports into the job's start word, which the CPU polls - the
+    //     host's 135 s stall without it);
+    //   - small resolves are read back: the CPU sets the exposure from an 8x8 luminance
+    //     resolve, and without it 3D scenes are 20-50x too dark (run 39);
+    //   - NOT the host's red/blue swap of the colour-grading 3D lookups (run 40 on the
+    //     PC's lavapipe): on the Fold's Adreno it swaps them a second time - skin, fire
+    //     and the temple came out blue (runs 14-16), right with it off (run 17).
+    //     DAO_HACK_3D_SWAP_RB=1 (files/env-overrides) brings it back.
+    // The environment wins for the last two (0 turns either off).
+    xe::gpu::SaveGPUSetting(xe::gpu::GPUSetting::ReadbackMemexport, 1);
+    setenv("DAO_HACK_READBACK_SMALL", "8192", 0);
+    // ...each applied when its submission completes, without draining the GPU for
+    // it (DAI_READBACK_SMALL_DEFER=0 waits for every one again). Not Xenia's delayed
+    // mode (DAI_READBACK_SMALL_FAST=1): with it a Hinterlands load hung on a call
+    // label the CPU sets only once it has seen the data (2026-12-17).
+    // Off by default: deferred, the game crashed entering the Hinterlands (guest
+    // null/misaligned pointer on the boot thread, 2026-12-18) - it reads some of
+    // these results before a fence write we could hook.
+    setenv("DAI_READBACK_SMALL_DEFER", "0", 0);
+    // Resolves of 0x4000 bytes are read back as well: after some first loads the CPU
+    // rewrites data every frame in the 256 KB blocks around them, their pages were
+    // re-uploaded from guest memory that never got the resolved data, and every other
+    // 32-px column of lighting went black (the Hinterlands stripes, 2026-12-18/19;
+    // a reload cleared them). Found by bisecting resolve lengths with a fresh first
+    // load of one save each step; 0x37000 alone did not help. Only the one with dest
+    // pitch 00160040 - 64x22, the 40x22 grid of 32-px light tiles at 1280x704 - since
+    // the other 0x4000 resolves (a 64x64 chain several times a frame) cost ~30% of
+    // the frame rate. DAO_HACK_READBACK_LENGTHS=4000 reads back all of them,
+    // DAO_HACK_READBACK_LENGTHS= (empty) none.
+    setenv("DAO_HACK_READBACK_LENGTHS", "4000:160040", 0);
+    setenv("DAO_HACK_3D_SWAP_RB", "0", 0);
+    // The submission ends after each draw exporting into DA3.Main's job pool, so the
+    // job's start word reaches guest memory without waiting for the rest of the frame:
+    // the main thread polls it (run42, 2026-12-19: frames 145-153 ms vs 167-182 ms
+    // standing still in the Hinterlands). DAI_SUBMIT_AFTER_JOB_EXPORT=0 turns it off.
+    setenv("DAI_SUBMIT_AFTER_JOB_EXPORT", "1", 0);
+    // The ring read pointer is written back after every primary-ring packet: DA3.Main's
+    // D3D worker spins (84519AC8) until it passes a position (run45, 2026-12-19: frames
+    // 139-164 ms standing still, 123-150 moving, vs 152-170 / 162-212). DAI_EARLY_READ_PTR=0
+    // turns it off.
+    setenv("DAI_EARLY_READ_PTR", "1", 0);
+    // No direct resolve (Origins' 3.8, straight from the render target) for Inquisition:
+    // with it the Inquisitor's face, which the game bakes on the GPU, came out as
+    // scrambled blocks from the Haven cell on (2026-12-16); without it, correct.
+    setenv("DAO_HACK_NO_RESOLVE_DIRECT", "1", 0);
+    // The prime core left to the game's main thread: Frostbite's job workers (console
+    // hardware threads 1-5) kept on the other performance cores (warden_imports_misc.cc).
+    // Gavin 2026-12-21: Haven held 6-9 fps with it instead of 4-5. =0 or another mode
+    // in files/env-overrides changes it.
+    setenv("WARDEN_HOST_AFFINITY", "spare-prime", 0);
+    // Readback waits spin instead of sleeping (warden_fence_watch.cc): Gavin 2026-12-21,
+    // "definitely faster", and the stutter approaching East Road gone.
+    setenv("DAI_FENCE_SPIN", "1", 0);
+    // The GPU given the work so far every 200 draws (assemble_runtime.py), so it runs
+    // while the frame is still recorded: Gavin 2026-12-21 "big improvement", East Road
+    // frames ~110 -> ~90-100 ms, readback waits 2.8 -> 1.7 s in 5 s.
+    setenv("DAI_SUBMIT_EVERY_DRAWS", "200", 0);
+    XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
+           "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
+           getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
+           getenv("DAO_HACK_READBACK_LENGTHS"), getenv("DAO_HACK_3D_SWAP_RB"));
   }
   auto graphics = std::make_unique<xe::gpu::vulkan::VulkanGraphicsSystem>();
   // with_presentation: a presenter for the window. The command processor starts its

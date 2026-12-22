@@ -37,15 +37,10 @@
 #include "warden_input.h"
 #include "warden_suspend.h"
 #include "warden_title_modules.h"
+#include "xenia/base/clock.h"
 #include "xenia/base/logging.h"
 #include "xenia/memory.h"
 #include "third_party/fmt/include/fmt/format.h"
-
-// Each DLL's translated functions, built with its module's prefix. Weak, so the host
-// links with any subset of the modules built.
-extern PPCFuncMapping PPCFuncMappings_DA3_Main[] __attribute__((weak));
-extern PPCFuncMapping PPCFuncMappings_DA3_Splash[] __attribute__((weak));
-extern PPCFuncMapping PPCFuncMappings_Engine_BuildInfo[] __attribute__((weak));
 
 // The host's own lines go to stderr at once as well as to the log, which a thread
 // writes: a failure before that thread catches up still says what it was.
@@ -174,6 +169,10 @@ int main(int argc, char** argv) {
 
   xe::InitializeLogging("dai_host");
   HOST_LOG("host: Inquisition on a Linux host, game folder {}", game_dir);
+  // The Xenon's 50 MHz timebase, as Xenia's Emulator sets it (warden_runtime.cc): left at
+  // the host's 1 GHz, the guest clock's low 32 bits wrapped every 4.3 s and the prologue
+  // never made its Fade-to-cell cut (Phase 3, 2026-12-16).
+  xe::Clock::set_guest_tick_frequency(50000000);
 
   auto memory = std::make_unique<xe::Memory>();
   if (!memory->virtual_membase()) {
@@ -202,9 +201,9 @@ int main(int argc, char** argv) {
     HOST_LOG("host: modules: {}", detail);
     return Finish(1);
   }
-  FillDll("DA3.Main.xex", PPCFuncMappings_DA3_Main);
-  FillDll("DA3.Splash.xex", PPCFuncMappings_DA3_Splash);
-  FillDll("Engine.BuildInfo.xex", PPCFuncMappings_Engine_BuildInfo);
+  for (const char* dll : warden::game::kInquisitionDlls) {
+    FillDll(dll, warden::game::ModuleMappings(dll));
+  }
 
   if (!image.matches_build) {
     HOST_LOG("host: the image does not match the linked code");

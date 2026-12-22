@@ -41,7 +41,9 @@ import java.util.function.BooleanSupplier;
  * Options -> Adjust on-screen controls layout opens {@link #startEditing}, where each control
  * is dragged where the player wants it and a small Done saves the places to
  * {@code files/touch-layout} (a line "id x y" a control, fractions of the screen). A stick
- * still floats: the area a thumb starts it in moves with its resting place.
+ * still floats: the area a thumb starts it in moves with its resting place. The editor's
+ * Opacity slider (Gavin, 2026-12-16) makes the controls see-through, kept in
+ * {@code files/touch-opacity} (a percentage, 15 to 100).
  */
 final class TouchControls extends View {
 
@@ -49,6 +51,9 @@ final class TouchControls extends View {
     private static final long CHECK_MS = 500;
     /** The places, as the player left them (startEditing). */
     static final String LAYOUT_FILE = "touch-layout";
+    /** How opaque the controls are, a percentage (the editor's slider). */
+    static final String OPACITY_FILE = "touch-opacity";
+    private static final int MIN_OPACITY = 15;
 
     /** The 360's button bits (warden_input.h). */
     private static final int DPAD_UP = 0x0001;
@@ -108,7 +113,7 @@ final class TouchControls extends View {
         }
     }
 
-    private static final int GOLD = 0xFFC9A227;
+    private static final int GOLD = 0xFF4FD08A;
     private final Button[] buttons = {
         // Xbox's colours, Xbox's places.
         new Button("A", A, "A", 0xFF5DBB4C, 0.885f, 0.66f, 0.068f, false),
@@ -146,6 +151,8 @@ final class TouchControls extends View {
     private float rightCy = RIGHT_CY;
     /** Options -> On-screen controller size, as a factor. */
     private float scale = 1f;
+    /** The editor's Opacity slider, a percentage of the controls as first drawn. */
+    private int opacity = 100;
     // Where they are drawn and hit, in pixels: the places above, each control kept whole on
     // the screen (bigger controls near an edge move in rather than off it).
     private float dpadX;
@@ -186,6 +193,7 @@ final class TouchControls extends View {
     private static final int DRAG_DPAD = 100;
     private static final int DRAG_LEFT = 101;
     private static final int DRAG_RIGHT = 102;
+    private static final int DRAG_OPACITY = 103;
     private boolean editing;
     private Runnable editDone;
     /** What each finger drags: a button's index, or DRAG_DPAD / DRAG_LEFT / DRAG_RIGHT. */
@@ -194,6 +202,7 @@ final class TouchControls extends View {
     private final float[] grabY = new float[10];
     private final RectF doneBox = new RectF();
     private final RectF resetBox = new RectF();
+    private final RectF sliderBox = new RectF();
 
     TouchControls(Context context, File filesDir, BooleanSupplier playing,
                   Runnable openOptions) {
@@ -208,6 +217,7 @@ final class TouchControls extends View {
         setHapticFeedbackEnabled(true);
         Arrays.fill(dragging, DRAG_NONE);
         scale = readScale();
+        opacity = readOpacity();
         loadLayout();
     }
 
@@ -354,6 +364,28 @@ final class TouchControls extends View {
         }
     }
 
+    private int readOpacity() {
+        File file = new File(filesDir, OPACITY_FILE);
+        if (!file.exists()) {
+            return 100;
+        }
+        try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+            String line = in.readLine();
+            return line == null ? 100
+                    : Math.max(MIN_OPACITY, Math.min(100, Integer.parseInt(line.trim())));
+        } catch (IOException | NumberFormatException e) {
+            return 100;
+        }
+    }
+
+    private void saveOpacity() {
+        try (FileWriter writer = new FileWriter(new File(filesDir, OPACITY_FILE))) {
+            writer.write(opacity + "\n");
+        } catch (IOException e) {
+            Log.e(TAG, "touch controls: cannot write the opacity", e);
+        }
+    }
+
     private void place(String id, float x, float y) {
         switch (id) {
             case "DPad":
@@ -412,6 +444,7 @@ final class TouchControls extends View {
         }
         dpadCx = DPAD_CX;
         dpadCy = DPAD_CY;
+        opacity = 100;
         leftCx = LEFT_CX;
         leftCy = LEFT_CY;
         rightCx = RIGHT_CX;
@@ -458,6 +491,7 @@ final class TouchControls extends View {
 
     private void finishEditing() {
         saveLayout();
+        saveOpacity();
         editing = false;
         Arrays.fill(dragging, DRAG_NONE);
         shown = false;
@@ -532,6 +566,11 @@ final class TouchControls extends View {
             resetLayout();
             return;
         }
+        if (sliderBox.contains(x, y)) {
+            dragging[id] = DRAG_OPACITY;
+            slide(x);
+            return;
+        }
         float w = getWidth();
         float h = getHeight();
         // The buttons first, the last drawn on top.
@@ -568,6 +607,10 @@ final class TouchControls extends View {
         float fx = clamp((x - grabX[id]) / getWidth());
         float fy = clamp((y - grabY[id]) / getHeight());
         int what = dragging[id];
+        if (what == DRAG_OPACITY) {
+            slide(x);
+            return;
+        }
         if (what == DRAG_DPAD) {
             dpadCx = fx;
             dpadCy = fy;
@@ -582,6 +625,16 @@ final class TouchControls extends View {
             buttons[what].cy = fy;
         }
         layout();
+    }
+
+    /** The Opacity slider follows the finger across its track. */
+    private void slide(float x) {
+        float f = clamp((x - sliderBox.left) / sliderBox.width());
+        int wanted = Math.round(MIN_OPACITY + f * (100 - MIN_OPACITY));
+        if (wanted != opacity) {
+            opacity = wanted;
+            invalidate();
+        }
     }
 
     // ---- play ----
@@ -773,6 +826,9 @@ final class TouchControls extends View {
         if (editing) {
             canvas.drawColor(0x66000000);  // the controls stand out from what is behind
         }
+        // Opacity: the controls drawn on a layer as see-through as the player chose.
+        int layer = opacity < 100
+                ? canvas.saveLayerAlpha(0, 0, w, h, Math.round(opacity * 2.55f)) : -1;
         ring.setStrokeWidth(h * 0.004f);
         boolean leftAtRest = editing || leftBaseX < 0;
         boolean rightAtRest = editing || rightBaseX < 0;
@@ -784,7 +840,7 @@ final class TouchControls extends View {
         for (int i = 0; i < buttons.length; i++) {
             Button button = buttons[i];
             boolean down = editing ? dragged(i) : (held & button.bit) != 0;
-            fill.setColor(down ? (button.colour & 0x00FFFFFF) | 0xB0000000 : 0x55100C08);
+            fill.setColor(down ? (button.colour & 0x00FFFFFF) | 0xB0000000 : 0x550B1418);
             ring.setColor((button.colour & 0x00FFFFFF) | (down ? 0xFF000000 : 0xB0000000));
             if (button.pill) {
                 box.set(button.x - button.r * 1.9f, button.y - button.r,
@@ -798,6 +854,9 @@ final class TouchControls extends View {
             text.setColor(down ? 0xFFFFFFFF : (button.colour & 0x00FFFFFF) | 0xE0000000);
             text.setTextSize(button.r * (button.label.length() > 2 ? 0.75f : 0.95f));
             canvas.drawText(button.label, button.x, button.y + text.getTextSize() * 0.35f, text);
+        }
+        if (layer >= 0) {
+            canvas.restoreToCount(layer);
         }
         if (editing) {
             drawEditBar(canvas, w, h);
@@ -826,32 +885,52 @@ final class TouchControls extends View {
         doneBox.set(w / 2f + gap / 2f, top, w / 2f + gap / 2f + doneW, top + pillH);
         resetBox.set(w / 2f - gap / 2f - resetW, top, w / 2f - gap / 2f, top + pillH);
         ring.setStrokeWidth(h * 0.003f);
-        fill.setColor(0xC0C9A227);
+        fill.setColor(0xC04FD08A);
         canvas.drawRoundRect(doneBox, pillH / 2f, pillH / 2f, fill);
-        fill.setColor(0x80100C08);
-        ring.setColor(0xB0C9A227);
+        fill.setColor(0x800B1418);
+        ring.setColor(0xB04FD08A);
         canvas.drawRoundRect(resetBox, pillH / 2f, pillH / 2f, fill);
         canvas.drawRoundRect(resetBox, pillH / 2f, pillH / 2f, ring);
         text.setTextSize(pillH * 0.5f);
-        text.setColor(0xFF161210);
+        text.setColor(0xFF0B1418);
         canvas.drawText("Done", doneBox.centerX(), doneBox.centerY() + pillH * 0.17f, text);
-        text.setColor(0xE0C9A227);
+        text.setColor(0xE04FD08A);
         canvas.drawText("Reset", resetBox.centerX(), resetBox.centerY() + pillH * 0.17f, text);
         text.setTextSize(pillH * 0.36f);
-        text.setColor(0xB0D8CFC0);
+        text.setColor(0xB0D0E2D8);
         canvas.drawText("Drag the controls where you want them", w / 2f,
                 top + pillH + pillH * 0.55f, text);
+        // Opacity: a track under the hint, its knob where the percentage is.
+        float trackW = h * 0.5f;
+        float trackY = top + pillH * 2.35f;
+        float left = w / 2f - trackW / 2f;
+        sliderBox.set(left, trackY - pillH * 0.6f, left + trackW, trackY + pillH * 0.6f);
+        float knobX = left + trackW * (opacity - MIN_OPACITY) / (float) (100 - MIN_OPACITY);
+        fill.setColor(0x800B1418);
+        box.set(left, trackY - h * 0.006f, left + trackW, trackY + h * 0.006f);
+        canvas.drawRoundRect(box, h * 0.006f, h * 0.006f, fill);
+        fill.setColor(0xC04FD08A);
+        box.set(left, trackY - h * 0.006f, knobX, trackY + h * 0.006f);
+        canvas.drawRoundRect(box, h * 0.006f, h * 0.006f, fill);
+        fill.setColor(dragged(DRAG_OPACITY) ? 0xFF4FD08A : 0xE04FD08A);
+        canvas.drawCircle(knobX, trackY, pillH * 0.32f, fill);
+        text.setTextAlign(Paint.Align.RIGHT);
+        canvas.drawText("Opacity", left - pillH * 0.4f, trackY + pillH * 0.13f, text);
+        text.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(opacity + "%", left + trackW + pillH * 0.4f, trackY + pillH * 0.13f,
+                text);
+        text.setTextAlign(Paint.Align.CENTER);
     }
 
     private void drawStick(Canvas canvas, float cx, float cy, float sx, float sy, float h,
                            boolean picked) {
         float reach = STICK_REACH * h * scale;
-        fill.setColor(picked ? 0x80C9A227 : 0x40100C08);
-        ring.setColor(0x90C9A227);
+        fill.setColor(picked ? 0x804FD08A : 0x400B1418);
+        ring.setColor(0x904FD08A);
         canvas.drawCircle(cx, cy, reach * 1.15f, fill);
         canvas.drawCircle(cx, cy, reach * 1.15f, ring);
         boolean moved = sx != 0 || sy != 0;
-        fill.setColor(moved ? 0xC0C9A227 : 0x80C9A227);
+        fill.setColor(moved ? 0xC04FD08A : 0x804FD08A);
         canvas.drawCircle(cx + sx * reach, cy - sy * reach, reach * 0.45f, fill);
     }
 
@@ -864,8 +943,8 @@ final class TouchControls extends View {
             float oy = cy + offsets[i][1] * arm * 0.62f;
             boolean down = picked || (dpad & bits[i]) != 0;
             box.set(ox - half, oy - half, ox + half, oy + half);
-            fill.setColor(down ? 0xB0C9A227 : 0x55100C08);
-            ring.setColor(down ? 0xFFC9A227 : 0xB0C9A227);
+            fill.setColor(down ? 0xB04FD08A : 0x550B1418);
+            ring.setColor(down ? 0xFF4FD08A : 0xB04FD08A);
             canvas.drawRoundRect(box, half * 0.3f, half * 0.3f, fill);
             canvas.drawRoundRect(box, half * 0.3f, half * 0.3f, ring);
         }

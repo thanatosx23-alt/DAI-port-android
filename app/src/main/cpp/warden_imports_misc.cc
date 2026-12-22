@@ -31,6 +31,7 @@
 #include <thread>
 
 #include "ppc_recomp_shared.h"
+#include "warden_affinity.h"
 #include "warden_crypt.h"
 #include "warden_guest_registers.h"
 #include "warden_threads.h"
@@ -102,8 +103,10 @@ namespace warden {
 // (hardware thread % host CPUs), so threads the title put on one console hardware
 // thread never run at the same moment, as on the console.
 void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
-  static const bool on = getenv("WARDEN_HOST_AFFINITY") != nullptr;
-  if (!on) {
+  // Read on every call, not once: the boot thread attaches before the GPU's setup sets
+  // the title's defaults (warden_gpu.cc), and a value cached then would never change.
+  const char* mode = getenv("WARDEN_HOST_AFFINITY");
+  if (!mode || strcmp(mode, "0") == 0) {
     return;
   }
   long tid = 0;
@@ -119,12 +122,32 @@ void ApplyHostAffinity(uint32_t kthread, uint32_t hardware_thread) {
   // WARDEN_HOST_AFFINITY=one: every guest thread on the last host CPU (guest code
   // never runs on two cores at once, while the host's GPU and audio threads keep the
   // others) - a race test that does not also starve a software renderer.
-  static const bool one = [] {
-    const char* value = getenv("WARDEN_HOST_AFFINITY");
-    return value && strcmp(value, "one") == 0;
-  }();
+  const bool one = strcmp(mode, "one") == 0;
+  // WARDEN_HOST_AFFINITY=spare-prime: threads the title put on console hardware
+  // threads 1-5 (Frostbite's job workers, among them DAI's spinning job manager) are
+  // kept on the performance cluster without the prime core, which is left to the
+  // threads on hardware thread 0 - the game's main thread - that otherwise lose it to
+  // a spinning worker and run on a slower core.
+  const bool spare_prime = strcmp(mode, "spare-prime") == 0;
   cpu_set_t set;
   CPU_ZERO(&set);
+  if (spare_prime) {
+    if (hardware_thread == 0) {
+      return;  // keeps the guest thread pinning (prime + performance)
+    }
+    const std::vector<int>& cores = Affinity::Get().PerformanceCores();
+    if (cores.empty()) {
+      return;
+    }
+    for (int core : cores) {
+      CPU_SET(core, &set);
+    }
+    const int result = sched_setaffinity(pid_t(tid), sizeof set, &set);
+    XELOGI("affinity: guest thread {:08X} (host {}, hardware thread {}) kept off the prime "
+           "core{}",
+           kthread, tid, hardware_thread, result == 0 ? "" : " - refused");
+    return;
+  }
   if (one) {
     CPU_SET(int(cpus > 1 ? cpus - 1 : 0), &set);
   } else {

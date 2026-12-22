@@ -127,13 +127,13 @@ final class OptionsPanel {
         String status = "";
     }
 
-    private static final int GOLD = 0xFFE0B84A;
-    private static final int GOLD_DIM = 0xFF8A6D1F;
-    private static final int PARCHMENT = 0xFFD8CFC0;
-    private static final int GREY = 0xFFA89E8C;
-    private static final int FAINT = 0xFF7D7465;
-    private static final int CARD = 0xF2161210;
-    private static final int SELECTED = 0x3DC9A227;
+    private static final int GOLD = 0xFF5FE09A;
+    private static final int GOLD_DIM = 0xFF2A7A55;
+    private static final int PARCHMENT = 0xFFD0E2D8;
+    private static final int GREY = 0xFF97A8A0;
+    private static final int FAINT = 0xFF6E7F78;
+    private static final int CARD = 0xF20B1418;
+    private static final int SELECTED = 0x3D4FD08A;
     private static final int DIM = 0xB3000000;
 
     // Held on the stick or the hat, the selection moves again after this, then this often.
@@ -427,7 +427,7 @@ final class OptionsPanel {
     void openPreLaunch(LaunchState state) {
         preLaunch = true;
         launch = state;
-        title.setText("Dragon Age: Origins");
+        title.setText("Dragon Age: Inquisition");
         showLaunchRows(true);
         tab = Options.TAB_LAUNCHER;
         selected = LAUNCH_ROW;
@@ -747,7 +747,9 @@ final class OptionsPanel {
                 || (row == APP_UPDATE_ROW && (!preLaunch || launch.appUpdateName.isEmpty()))
                 || (row == RELEASES_ROW && (!preLaunch || BuildConfig.SOURCE_URL.isEmpty()))
                 || (row == photoRow && preLaunch)
-                || (row == exportRow && (preLaunch || !host.debugMode()));
+                || (row == exportRow && (preLaunch || !host.debugMode()))
+                // Origins' Ultimate Edition disc 2: Inquisition has none (Gavin, 2026-12-19).
+                || row == ULTIMATE_ROW;
     }
 
     private void select(int row) {
@@ -1211,9 +1213,11 @@ final class OptionsPanel {
         rows[IMAGE_ROW].setVisibility(visibility);
         rows[UPDATE_ROW].setVisibility(visibility);
         rows[LOSSLESS_ROW].setVisibility(visibility);
-        rows[ULTIMATE_ROW].setVisibility(visibility);
+        rows[ULTIMATE_ROW].setVisibility(View.GONE);
         rows[RESTORE_ROW].setVisibility(visibility);
-        rows[MODS_ROW].setVisibility(visibility);
+        // Inquisition (the owner, 2026-12-22): the Mods row is for Origins PC mods
+        // (.dazip, add-ins), which Inquisition does not use, so it stays hidden.
+        rows[MODS_ROW].setVisibility(View.GONE);
         launchRule.setVisibility(visibility);
     }
 

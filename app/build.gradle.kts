@@ -130,7 +130,7 @@ android {
             versionNameSuffix = "-debug"
             // Its own name on the home screen: the owner plays on the published app and
             // fixes bugs on this one, side by side.
-            manifestPlaceholders["appLabel"] = "DAO Debug"
+            manifestPlaceholders["appLabel"] = "DAI Mobile"
         }
         release {
             isMinifyEnabled = false
@@ -147,7 +147,7 @@ android {
             // install without touching the real one.
             if (project.hasProperty("warden.clean")) {
                 versionNameSuffix = "-clean"
-                manifestPlaceholders["appLabel"] = "DAO clean test"
+                manifestPlaceholders["appLabel"] = "DAI Mobile clean test"
             }
         }
     }
