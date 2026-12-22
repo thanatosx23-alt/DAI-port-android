@@ -1109,7 +1109,7 @@ public final class GameActivity extends Activity {
                     long total = making != null && codeRunning ? Long.parseLong(making[2]) : 1;
                     state.buildValue = "building " + (total > 0 ? done * 100 / total : 0) + "%";
                     state.buildDetail = "Making Dragon Age II's code from your disc, for this"
-                            + " device - once, about ten minutes"
+                            + " device - once, 10 to 30 minutes (longer on low battery or when hot)"
                             + (making != null && codeRunning ? ": " + making[3].trim() : "")
                             + ". You can put the app away meanwhile; keep the device charging.";
                 } else if (codeFailed) {
@@ -1127,14 +1127,14 @@ public final class GameActivity extends Activity {
                             + (GameCode.dragonAge2MadeUpdate(this) == 3
                                     ? "from Title Update 3, which is not in place now."
                                     : "without the title update, which is in place now.")
-                            + " Build makes it again, about ten minutes. The game still starts"
+                            + " Build makes it again, 10 to 30 minutes (longer on low battery or when hot). The game still starts"
                             + " meanwhile, without Legacy and Mark of the Assassin.";
                 } else {
                     state.buildValue = "Start";
                     state.buildDetail = "Makes Dragon Age II's code from your disc's"
                             + " default.xex" + (GameCode.dragonAge2WantedUpdate(this) == 3
                                     ? " and Title Update 3" : "")
-                            + ", for this device - once, about ten minutes."
+                            + ", for this device - once, 10 to 30 minutes (longer on low battery or when hot)."
                             + " Keep the device charging.";
                 }
             }

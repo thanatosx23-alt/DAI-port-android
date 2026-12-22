@@ -42,7 +42,7 @@ The Black Emporium is a package of its own (content ID beginning `CA8754F5`). A 
    update downloads often hold two packages, one per disc version: the app takes the one
    for media `14F3A730` and says so if you choose the other. Unzip it first.
 5. **Build**: makes the game's code (`libda2game.so`, about 63 MB) from your disc. It
-   happens once and takes about ten minutes. Keep the phone charging.
+   happens once and takes 10 to 30 minutes (longer on low battery or when the phone is hot). Keep the phone charging.
 6. **Launch Dragon Age II**.
 
 Adding the title update after building shows **Build again**: the code is made once more
