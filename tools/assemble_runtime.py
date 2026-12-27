@@ -717,6 +717,62 @@ EDITS = [
      "        }\n"
      "      }\n"
      "      // Pre-acquire the critical region so we're not repeatedly re-acquiring\n"),
+    # Inquisition speed (2026-12-27): DA3's job system runs as hundreds of one-point
+    # memory-export draws a frame. They draw into no render target, but went into the
+    # scene's render pass, and each one's readback copy and barrier end it - ~400 tiny
+    # 1280x2048 passes a frame, each loading and storing the Adreno's tiles (~20 ms of
+    # GPU time in a traced Haven frame). DAI_MEMEXPORT_EMPTY_PASS=1 gives such a draw a
+    # render pass with no attachments, which costs next to nothing to begin and end.
+    ("xenia/gpu/render_target_cache.h", "DAI: the render targets the draw itself uses",
+     "  RenderTarget* const* last_update_accumulated_render_targets() const {\n",
+     "  // DAO/Warden (Inquisition speed): the render targets the last update's draw\n"
+     "  // itself uses (0 depth, then color), not those kept bound for it.\n"
+     "  RenderTarget* const* warden_last_update_used_render_targets() const {\n"
+     "    return last_update_used_render_targets_;\n"
+     "  }\n"
+     "  RenderTarget* const* last_update_accumulated_render_targets() const {\n"),
+    (VRTC_C, "DAI: a memory-export-only draw in a pass with no attachments (decision)",
+     "    case Path::kHostRenderTargets: {\n"
+     "      RenderTarget* const* depth_and_color_render_targets =\n"
+     "          last_update_accumulated_render_targets();\n",
+     "    case Path::kHostRenderTargets: {\n"
+     "      RenderTarget* const* depth_and_color_render_targets =\n"
+     "          last_update_accumulated_render_targets();\n"
+     "      // DAO/Warden (Inquisition speed, 2026-12-27): DAI_MEMEXPORT_EMPTY_PASS=1 - a\n"
+     "      // draw that only exports memory, using no render target, goes into a render\n"
+     "      // pass with no attachments instead of the scene's (the transfers into the\n"
+     "      // kept render targets are still done below).\n"
+     "      static RenderTarget* const warden_no_render_targets[1 + xenos::kMaxColorRenderTargets] =\n"
+     "          {};\n"
+     "      static const bool warden_empty_pass = [] {\n"
+     "        const char* v = std::getenv(\"DAI_MEMEXPORT_EMPTY_PASS\");\n"
+     "        return v && std::atoi(v) != 0;\n"
+     "      }();\n"
+     "      bool warden_empty = warden_empty_pass && vertex_shader.memexport_eM_written();\n"
+     "      if (warden_empty) {\n"
+     "        RenderTarget* const* warden_used = warden_last_update_used_render_targets();\n"
+     "        for (uint32_t i = 0; i < 1 + xenos::kMaxColorRenderTargets; ++i) {\n"
+     "          if (warden_used[i]) {\n"
+     "            warden_empty = false;\n"
+     "            break;\n"
+     "          }\n"
+     "        }\n"
+     "      }\n"
+     "      if (warden_empty) {\n"
+     "        static uint64_t warden_empty_count = 0;\n"
+     "        if ((++warden_empty_count & (warden_empty_count - 1)) == 0) {\n"
+     "          XELOGI(\"DAI: memory-export-only draw #{} in a render pass with no \"\n"
+     "                 \"attachments\", warden_empty_count);\n"
+     "        }\n"
+     "      }\n"),
+    (VRTC_C, "DAI: a memory-export-only draw in a pass with no attachments (key)",
+     "      if (depth_and_color_render_targets[0]) {\n"
+     "        render_pass_key.depth_and_color_used |= 1 << 0;\n",
+     "      if (warden_empty) {\n"
+     "        depth_and_color_render_targets = warden_no_render_targets;\n"
+     "      }\n"
+     "      if (depth_and_color_render_targets[0]) {\n"
+     "        render_pass_key.depth_and_color_used |= 1 << 0;\n"),
     (VRTC_C, "frame trace: the trace header",
      "#include \"xenia/gpu/vulkan/vulkan_render_target_cache.h\"\n",
      "#include \"xenia/gpu/vulkan/vulkan_render_target_cache.h\"\n"
