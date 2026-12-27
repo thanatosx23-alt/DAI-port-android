@@ -1032,11 +1032,27 @@ uint32_t ConsoleLanguage() {
 // 0xE0000000 views - what the title hands the GPU for its ring buffer. 0 for an
 // address that is not physical, as Xenia answers; the stub's 0 for everything is what
 // the title was building its command buffer on before this existed.
+namespace warden::xma {
+bool PoolContains(uint32_t address);  // warden_xma.cc
+}
+
 PPC_FUNC(__imp__MmGetPhysicalAddress) {
   (void)base;
-  xe::Memory* memory = warden::GuestMemory();
-  const uint32_t physical = memory ? memory->GetPhysicalAddress(ctx.r3.u32) : UINT32_MAX;
-  ctx.r3.u64 = physical == UINT32_MAX ? 0u : physical;
+  const uint32_t address = ctx.r3.u32;
+  uint32_t result;
+  if (warden::xma::PoolContains(address)) {
+    result = address;  // the XMA context pool lies at its physical address
+  } else {
+    xe::Memory* memory = warden::GuestMemory();
+    const uint32_t physical = memory ? memory->GetPhysicalAddress(address) : UINT32_MAX;
+    result = physical == UINT32_MAX ? 0u : physical;
+  }
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 24) {
+    XELOGI("[{}] MmGetPhysicalAddress({:08X}) -> {:08X}", warden::CurrentGuestThreadName(),
+           address, result);
+  }
+  ctx.r3.u64 = result;
 }
 
 // ULONG RtlNtStatusToDosError(NTSTATUS status)

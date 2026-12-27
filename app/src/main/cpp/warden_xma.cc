@@ -707,6 +707,18 @@ void WriteField(uint32_t address, Field field, uint32_t value) {
 }  // namespace
 
 // NTSTATUS XMACreateContext(void** context)
+namespace warden::xma {
+// The context pool is at its physical address taken as a guest address (EnsurePool), so
+// a pool address is its own physical address. MmGetPhysicalAddress answers so: DA2's XMA
+// library finds a context's hardware id from MmGetPhysicalAddress(context) minus
+// ContextArrayAddress, and with 0 for every context it kicked context 0 for every voice
+// (0.3.15: only context 0 ever kicked; footsteps and voices silent).
+bool PoolContains(uint32_t address) {
+  const uint32_t pool = g_pool.load(std::memory_order_acquire);
+  return pool && address >= pool && address < pool + kContextCount * kContextSize;
+}
+}  // namespace warden::xma
+
 PPC_FUNC(__imp__XMACreateContext) {
   Count(kCreate);
   const uint32_t out = ctx.r3.u32;
