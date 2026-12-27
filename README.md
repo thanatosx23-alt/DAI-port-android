@@ -11,6 +11,6 @@ da2-mobile-release.apk: DA2 Mobile 0.3.8-alpha, signed release build (app id pro
 SHA-256 825ce6bce244540d281a5ea845bcc7623320f9881f667c27d4bc82bbd0232b57
 Signer SHA-256 cae8373fadf1f82d35faf6352979b37f412b414b6c0b7199a42c77327e2b48da
 
-da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.15-alpha signed release, sound test 5 (0.3.14 fix + kicks by context).
-SHA-256 cf75587f3e35ef2d0f9d7eeee2975d09623abed213aecc164147a12030b4ce88
+da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.16-alpha signed release, sound fix test 3 (each voice its own XMA context).
+SHA-256 41965db1a16b5a4180cb38a984dd3e25b583a0b9730d6a5aa724384c451a364f
 dai-android-debug-rexglue-test.apk: main build + small resolves deferred and given last frame's data first (DAI_READBACK_SMALL_DEFER=1, DAI_READBACK_SMALL_PREVIOUS=1).
