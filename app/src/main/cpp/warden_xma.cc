@@ -162,6 +162,11 @@ std::atomic<uint64_t> g_register_clears{0};
 // going quiet in long sessions while the music plays on).
 std::atomic<uint64_t> g_create_failures{0};
 std::atomic<uint64_t> g_running_passes{0};
+// The first kicks of each 5 s, with the kicked context's state as the kick found it (DA2:
+// no frame ever decoded while the contexts holding sound sat unkicked).
+std::mutex g_kick_log_mutex;
+std::string g_kick_log;
+int g_kick_log_count = 0;
 std::atomic<uint64_t> g_unknown_releases{0};
 // Calls of each import since the last report: what the title's audio engine does
 // with the decoder, and whether it is polling for progress that never comes.
@@ -466,15 +471,21 @@ void DecoderMain() {
              kContextCount, g_unknown_releases.load(), g_running_passes.load(),
              calls.empty() ? " none" : calls.c_str());
       // Each allocated context's state, when few enough to read.
-      if (allocated && allocated <= 12) {
+      // Up to 12 allocated contexts holding input (all of them when 12 or fewer).
+      if (allocated) {
         std::string states;
-        for (uint32_t i = 0; i < kContextCount; ++i) {
+        int shown = 0;
+        for (uint32_t i = 0; i < kContextCount && shown < 12; ++i) {
           Slot& slot = g_slots[i];
           std::lock_guard<std::mutex> lock(slot.mutex);
           if (!slot.allocated) {
             continue;
           }
           const uint8_t* c = Base() + SlotAddress(i);
+          if (allocated > 12 && !AnyInputValid(c)) {
+            continue;
+          }
+          ++shown;
           states += fmt::format(
               "\n  ctx {}: in0 valid {} ({} pk) in1 valid {} ({} pk) current {} read {} | out valid {} "
               "blocks {} read {} write {} | subframes {} stereo {} loop {} | enabled {} pending {}",
@@ -487,6 +498,17 @@ void DecoderMain() {
               slot.enabled.load() ? 1 : 0, slot.pending_blocks);
         }
         XELOGI("XMA contexts:{}", states);
+      }
+      {
+        std::string kicks;
+        {
+          std::lock_guard<std::mutex> lock(g_kick_log_mutex);
+          kicks.swap(g_kick_log);
+          g_kick_log_count = 0;
+        }
+        if (!kicks.empty()) {
+          XELOGI("XMA: the first register kicks of the last 5 s:{}", kicks);
+        }
       }
       const std::string real = warden::xma::TakeRealDecoderCounts();
       if (!real.empty()) {
@@ -566,6 +588,23 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
           }
           XELOGI("XMA: the title kicked context {} through the register window ({})", index,
                  allocated ? "allocated" : "NOT allocated");
+        }
+        {
+          std::lock_guard<std::mutex> lock(g_kick_log_mutex);
+          if (g_kick_log_count < 24) {
+            ++g_kick_log_count;
+            const uint8_t* c = Base() + SlotAddress(index);
+            g_kick_log += fmt::format(
+                "\n  kick ctx {} (word {} bit {}): {} in0 {} ({} pk) in1 {} ({} pk) cur {} "
+                "read {} | out {} blocks {} r {} w {} | sub {} st {}",
+                index, group, index % 32, slot.allocated ? "allocated" : "NOT allocated",
+                GetBits(c, kInputBuffer0Valid), GetBits(c, kInputBuffer0PacketCount),
+                GetBits(c, kInputBuffer1Valid), GetBits(c, kInputBuffer1PacketCount),
+                GetBits(c, kCurrentBuffer), GetBits(c, kInputBufferReadOffset),
+                GetBits(c, kOutputBufferValid), GetBits(c, kOutputBufferBlockCount),
+                GetBits(c, kOutputBufferReadOffset), GetBits(c, kOutputBufferWriteOffset),
+                GetBits(c, kSubframeDecodeCount), GetBits(c, kIsStereo));
+          }
         }
         if (Sticky()) {
           slot.running.store(true, std::memory_order_release);
