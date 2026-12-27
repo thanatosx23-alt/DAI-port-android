@@ -131,6 +131,12 @@ struct Slot {
   std::mutex mutex;
   bool allocated = false;            // under mutex
   std::atomic<bool> enabled{false};  // set by XMAEnableContext, cleared when a pass starts
+  // Kicked through the register window: the APU keeps decoding a kicked context, as its
+  // output drains, until the title locks (disables) or clears it - not one pass per kick.
+  // Wwise in DA2 kicks a voice when it gives it input, not each time it reads output, so
+  // one pass a kick starved voices (footsteps and companions dropping out, worse in
+  // combat, with the music playing on). WARDEN_XMA_STICKY=0: one pass a kick again.
+  std::atomic<bool> running{false};
   uint32_t input_guest[2] = {0, 0};  // the guest addresses the title gave
   uint32_t output_guest = 0;
   uint32_t pending_blocks = 0;       // silent blocks staged from the last packet (fake pass)
@@ -154,6 +160,7 @@ std::atomic<uint64_t> g_register_clears{0};
 // no context of the pool: either leaves a voice without sound (DA2 Mobile, companions
 // going quiet in long sessions while the music plays on).
 std::atomic<uint64_t> g_create_failures{0};
+std::atomic<uint64_t> g_running_passes{0};
 std::atomic<uint64_t> g_unknown_releases{0};
 // Calls of each import since the last report: what the title's audio engine does
 // with the decoder, and whether it is polling for progress that never comes.
@@ -399,6 +406,32 @@ bool RunIfEnabled(uint32_t index) {
   return true;
 }
 
+// A context kept running (Slot::running): one more pass, for the output the title read
+// since the last. Not counted as work, so the decoder still sleeps its 2 ms between rounds.
+void RunIfRunning(uint32_t index) {
+  Slot& slot = g_slots[index];
+  if (!slot.running.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(slot.mutex, std::try_to_lock);
+  if (!lock.owns_lock() || !slot.allocated || !slot.running.load(std::memory_order_acquire)) {
+    return;
+  }
+  RunDecodePass(SlotAddress(index), slot);
+  g_running_passes.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool Sticky() {
+  static const bool sticky = [] {
+    const char* v = std::getenv("WARDEN_XMA_STICKY");
+    const bool on = !(v && v[0] == '0');
+    XELOGI("XMA: register-kicked contexts {}", on ? "keep running until locked or cleared"
+                                                  : "get one pass a kick (WARDEN_XMA_STICKY=0)");
+    return on;
+  }();
+  return sticky;
+}
+
 // The decoder runs no guest code; it only reads and writes guest memory.
 void DecoderMain() {
   auto next_report = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -406,6 +439,7 @@ void DecoderMain() {
     bool worked = false;
     for (uint32_t i = 0; i < kContextCount; ++i) {
       worked |= RunIfEnabled(i);
+      RunIfRunning(i);
     }
     const auto now = std::chrono::steady_clock::now();
     if (now >= next_report) {
@@ -425,10 +459,10 @@ void DecoderMain() {
       // g_packets counts the silent pass's packets only: the real decoder keeps its own.
       XELOGI("XMA: {} contexts allocated, {} passes ({} packets through the silent pass); "
              "register kicks {} locks {} clears {}; {} creates refused (all {} taken), {} releases "
-             "of no context; calls in the last 5 s:{}", allocated,
+             "of no context; {} running passes; calls in the last 5 s:{}", allocated,
              g_passes.load(), g_packets.load(), g_register_kicks.load(),
              g_register_locks.load(), g_register_clears.load(), g_create_failures.load(),
-             kContextCount, g_unknown_releases.load(),
+             kContextCount, g_unknown_releases.load(), g_running_passes.load(),
              calls.empty() ? " none" : calls.c_str());
       // Each allocated context's state, when few enough to read.
       if (allocated && allocated <= 12) {
@@ -479,6 +513,7 @@ void Kick() {
 // Xenia's XmaContext::Clear: no valid buffers, offsets back to the start.
 void ClearContext(uint32_t index) {
   Slot& slot = g_slots[index];
+  slot.running.store(false, std::memory_order_release);
   std::lock_guard<std::mutex> lock(slot.mutex);
   slot.enabled.store(false, std::memory_order_release);
   if (!slot.allocated) {
@@ -527,11 +562,15 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
           XELOGI("XMA: the title kicked context {} through the register window ({})", index,
                  allocated ? "allocated" : "NOT allocated");
         }
+        if (Sticky()) {
+          slot.running.store(true, std::memory_order_release);
+        }
         slot.enabled.store(true, std::memory_order_release);
         RunIfEnabled(index);
         Kick();
       } else if (kind == 1) {
         g_register_locks.fetch_add(1);
+        slot.running.store(false, std::memory_order_release);
         slot.enabled.store(false, std::memory_order_release);
       } else {
         g_register_clears.fetch_add(1);
@@ -614,6 +653,7 @@ PPC_FUNC(__imp__XMACreateContext) {
         continue;
       }
       slot.allocated = true;
+      slot.running.store(false, std::memory_order_release);
       slot.enabled.store(false, std::memory_order_release);
       slot.pending_blocks = 0;
       ResetDecoder(slot);
@@ -645,6 +685,7 @@ PPC_FUNC(__imp__XMAReleaseContext) {
     Slot& slot = g_slots[index];
     std::lock_guard<std::mutex> lock(slot.mutex);
     slot.allocated = false;
+    slot.running.store(false, std::memory_order_release);
     slot.enabled.store(false, std::memory_order_release);
     slot.pending_blocks = 0;
     ResetDecoder(slot);
@@ -741,6 +782,7 @@ PPC_FUNC(__imp__XMADisableContext) {
   uint32_t result = 0;
   if (index >= 0) {
     Slot& slot = g_slots[index];
+    slot.running.store(false, std::memory_order_release);
     slot.enabled.store(false, std::memory_order_release);
     if (ctx.r4.u32) {
       std::lock_guard<std::mutex> lock(slot.mutex);
