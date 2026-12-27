@@ -223,10 +223,10 @@ bool EnsurePool() {
     XELOGE("XMA: no physical memory for the {}-context pool", kContextCount);
     return false;
   }
-  // The pool is seen through the 0xA0000000 view, as MmAllocatePhysicalMemoryEx hands
-  // physical memory out: the physical address itself is a 4 KB virtual heap address here
-  // (warden_memory.cc), which the pool used to sit on.
-  const uint32_t view = 0xA0000000u + base;
+  // The pool stays at its physical address taken as a guest address: DA2's XMA library
+  // finds a context's hardware id from its address and ContextArrayAddress, and with the
+  // pool in the 0xA0000000 view (0.3.13) it never kicked a context again.
+  const uint32_t view = base;
   std::memset(Base() + view, 0, size);
   // The physical address the library subtracts to get a context's hardware id.
   // Little-endian, as every APU register (see TakeRegisterGroup).
