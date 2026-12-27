@@ -135,7 +135,8 @@ struct Slot {
   // output drains, until the title locks (disables) or clears it - not one pass per kick.
   // Wwise in DA2 kicks a voice when it gives it input, not each time it reads output, so
   // one pass a kick starved voices (footsteps and companions dropping out, worse in
-  // combat, with the music playing on). WARDEN_XMA_STICKY=0: one pass a kick again.
+  // combat, with the music playing on)? Tried in 0.3.9 (WARDEN_XMA_STICKY=1): no better,
+  // and a GPU crash that run, so off by default - one pass a kick, as Xenia.
   std::atomic<bool> running{false};
   uint32_t input_guest[2] = {0, 0};  // the guest addresses the title gave
   uint32_t output_guest = 0;
@@ -424,9 +425,9 @@ void RunIfRunning(uint32_t index) {
 bool Sticky() {
   static const bool sticky = [] {
     const char* v = std::getenv("WARDEN_XMA_STICKY");
-    const bool on = !(v && v[0] == '0');
+    const bool on = v && v[0] == '1';
     XELOGI("XMA: register-kicked contexts {}", on ? "keep running until locked or cleared"
-                                                  : "get one pass a kick (WARDEN_XMA_STICKY=0)");
+                                                  : "get one pass a kick (WARDEN_XMA_STICKY=1 keeps them running)");
     return on;
   }();
   return sticky;
@@ -486,6 +487,10 @@ void DecoderMain() {
               slot.enabled.load() ? 1 : 0, slot.pending_blocks);
         }
         XELOGI("XMA contexts:{}", states);
+      }
+      const std::string real = warden::xma::TakeRealDecoderCounts();
+      if (!real.empty()) {
+        XELOGI("XMA decoder, the last 5 s: {}", real);
       }
     }
     if (worked) {
