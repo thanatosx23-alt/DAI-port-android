@@ -223,15 +223,18 @@ bool EnsurePool() {
     XELOGE("XMA: no physical memory for the {}-context pool", kContextCount);
     return false;
   }
-  std::memset(Base() + base, 0, size);
-  // The physical address the library subtracts to get a context's hardware id (physical
-  // memory is aliased at offset 0 here, so the pool's address is its physical address).
+  // The pool is seen through the 0xA0000000 view, as MmAllocatePhysicalMemoryEx hands
+  // physical memory out: the physical address itself is a 4 KB virtual heap address here
+  // (warden_memory.cc), which the pool used to sit on.
+  const uint32_t view = 0xA0000000u + base;
+  std::memset(Base() + view, 0, size);
+  // The physical address the library subtracts to get a context's hardware id.
   // Little-endian, as every APU register (see TakeRegisterGroup).
   std::memcpy(Base() + kRegisterWindow + 4 * kRegContextArrayAddress, &base, sizeof(base));
-  g_pool.store(base, std::memory_order_release);
+  g_pool.store(view, std::memory_order_release);
   StartRegisterPoller();
-  XELOGI("XMA: context pool of {} at {:08X}; the decoder is FFmpeg's xmaframes", kContextCount,
-         base);
+  XELOGI("XMA: context pool of {} at {:08X} (physical {:08X}); the decoder is FFmpeg's "
+         "xmaframes", kContextCount, view, base);
   return true;
 }
 
@@ -367,7 +370,12 @@ void RunDecodePass(uint32_t address, Slot& slot) {
     for (int i = 0; i < 3; ++i) {
       const uint32_t physical = LoadWord(context + 4 * dwords[i]);
       if (physical != ToPhysical(*guests[i])) {
-        *guests[i] = physical;
+        // A physical address is no guest address: physical memory is seen through the
+        // 0xA0000000 view (warden_memory.cc), and the low addresses are the 4 KB virtual
+        // heap. Taking it as one, DA2's XMA read zeros from there and wrote its PCM over
+        // whatever lived at those addresses - every XMA sound silent (footsteps, voices)
+        // and, now and then, a crash (0.3.12 report).
+        *guests[i] = physical && physical < 0x20000000u ? physical + 0xA0000000u : physical;
       }
     }
   }
