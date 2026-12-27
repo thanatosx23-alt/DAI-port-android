@@ -150,6 +150,11 @@ std::atomic<uint64_t> g_passes{0};
 std::atomic<uint64_t> g_register_kicks{0};
 std::atomic<uint64_t> g_register_locks{0};
 std::atomic<uint64_t> g_register_clears{0};
+// XMACreateContext with every context taken, and XMAReleaseContext of an address that is
+// no context of the pool: either leaves a voice without sound (DA2 Mobile, companions
+// going quiet in long sessions while the music plays on).
+std::atomic<uint64_t> g_create_failures{0};
+std::atomic<uint64_t> g_unknown_releases{0};
 // Calls of each import since the last report: what the title's audio engine does
 // with the decoder, and whether it is polling for progress that never comes.
 constexpr const char* kCallNames[] = {
@@ -419,9 +424,11 @@ void DecoderMain() {
       }
       // g_packets counts the silent pass's packets only: the real decoder keeps its own.
       XELOGI("XMA: {} contexts allocated, {} passes ({} packets through the silent pass); "
-             "register kicks {} locks {} clears {}; calls in the last 5 s:{}", allocated,
+             "register kicks {} locks {} clears {}; {} creates refused (all {} taken), {} releases "
+             "of no context; calls in the last 5 s:{}", allocated,
              g_passes.load(), g_packets.load(), g_register_kicks.load(),
-             g_register_locks.load(), g_register_clears.load(),
+             g_register_locks.load(), g_register_clears.load(), g_create_failures.load(),
+             kContextCount, g_unknown_releases.load(),
              calls.empty() ? " none" : calls.c_str());
       // Each allocated context's state, when few enough to read.
       if (allocated && allocated <= 12) {
@@ -621,6 +628,12 @@ PPC_FUNC(__imp__XMACreateContext) {
   if (logged.fetch_add(1, std::memory_order_relaxed) < 3) {
     XELOGI("[{}] XMACreateContext -> {:08X}", warden::CurrentGuestThreadName(), address);
   }
+  if (!address) {
+    if (g_create_failures.fetch_add(1, std::memory_order_relaxed) < 5) {
+      XELOGW("[{}] XMACreateContext: all {} contexts are taken - this voice gets no sound",
+             warden::CurrentGuestThreadName(), kContextCount);
+    }
+  }
   ctx.r3.u64 = address ? 0 : 0xC0000017u;  // STATUS_NO_MEMORY
 }
 
@@ -636,6 +649,9 @@ PPC_FUNC(__imp__XMAReleaseContext) {
     slot.pending_blocks = 0;
     ResetDecoder(slot);
     std::memset(base + ctx.r3.u32, 0, kContextSize);
+  } else if (ctx.r3.u32 && g_unknown_releases.fetch_add(1, std::memory_order_relaxed) < 5) {
+    XELOGW("[{}] XMAReleaseContext({:08X}): no context of the pool",
+           warden::CurrentGuestThreadName(), ctx.r3.u32);
   }
   ctx.r3.u64 = 0;
 }
