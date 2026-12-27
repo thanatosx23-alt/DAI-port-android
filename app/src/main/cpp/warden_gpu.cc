@@ -191,7 +191,70 @@ std::string TakeWaitSites() {
   }
   return out;
 }
+// DAI_PASS_SITES=1 (a diagnostic, Inquisition speed 2026-12-27): each render pass the
+// command processor ends is charged to the code that ended it, as the waits are above,
+// to find out why a frame has ~270 passes - each one a tile load and store on the
+// Adreno.
+std::mutex g_pass_sites_mutex;
+std::vector<WaitSite> g_pass_sites;
+uint32_t g_pass_sites_dropped = 0;
+bool PassSitesOn() {
+  static const bool on = [] {
+    const char* value = getenv("DAI_PASS_SITES");
+    return value && value[0] && strcmp(value, "0") != 0;
+  }();
+  return on;
+}
+std::string TakePassSites() {
+  std::vector<WaitSite> sites;
+  uint32_t dropped;
+  {
+    std::lock_guard<std::mutex> lock(g_pass_sites_mutex);
+    sites.swap(g_pass_sites);
+    dropped = g_pass_sites_dropped;
+    g_pass_sites_dropped = 0;
+  }
+  std::sort(sites.begin(), sites.end(),
+            [](const WaitSite& a, const WaitSite& b) { return a.count > b.count; });
+  std::string out;
+  for (size_t i = 0; i < sites.size() && i < 12; ++i) {
+    out += fmt::format("{}[{}:", out.empty() ? "" : " ", sites[i].count);
+    for (uintptr_t pc : sites[i].pcs) {
+      out += " " + FormatWaitPc(pc);
+    }
+    out += "]";
+  }
+  if (dropped) {
+    out += fmt::format(" ({} more not placed)", dropped);
+  }
+  return out;
+}
 }  // namespace
+extern "C" void warden_gpu_pass_end_note() {
+  if (!PassSitesOn()) {
+    return;
+  }
+  WaitUnwind unwind;
+  _Unwind_Backtrace(WaitUnwindStep, &unwind);
+  WaitSite key;
+  // Frame 0 is this function, 1 EndRenderPass: its caller starts at 2.
+  for (int i = 0; i < 4 && i + 2 < unwind.depth; ++i) {
+    key.pcs[i] = unwind.pcs[i + 2];
+  }
+  std::lock_guard<std::mutex> lock(g_pass_sites_mutex);
+  for (WaitSite& site : g_pass_sites) {
+    if (site.pcs == key.pcs) {
+      ++site.count;
+      return;
+    }
+  }
+  if (g_pass_sites.size() < 128) {
+    key.count = 1;
+    g_pass_sites.push_back(key);
+  } else {
+    ++g_pass_sites_dropped;
+  }
+}
 extern "C" void warden_gpu_wait_note(double milliseconds) {
   g_gpu_waits.fetch_add(1, std::memory_order_relaxed);
   if (WaitSitesOn()) {
@@ -591,6 +654,27 @@ void StatusLoop() {
         const std::string sites = TakeWaitSites();
         if (!sites.empty()) {
           XELOGI("GPU wait sites, the last tick: {}", sites);
+        }
+      }
+      if (PassSitesOn()) {
+        const std::string sites = TakePassSites();
+        if (!sites.empty()) {
+          XELOGI("GPU render pass ends, the last tick: {}", sites);
+        }
+      }
+      // DAI_GPU_TRACE_EVERY=N (a diagnostic, Inquisition speed 2026-12-27): one frame's
+      // GPU time per render pass ("FT gpu" lines, dao_frame_trace.h) every N swaps,
+      // from swap 600 on, so a run in the world gets several.
+      {
+        static const uint32_t trace_every = [] {
+          const char* value = getenv("DAI_GPU_TRACE_EVERY");
+          return value ? uint32_t(std::strtoul(value, nullptr, 10)) : 0u;
+        }();
+        static uint32_t next_trace = 600;
+        if (trace_every && swaps >= next_trace) {
+          xe::gpu::dao_trace::RequestTrace(2);
+          next_trace = swaps + trace_every;
+          XELOGI("GPU: tracing the frame 2 swaps from swap {}", swaps);
         }
       }
       line += fmt::format("; passes {}, barriers {} ({} image, {} buffer)",

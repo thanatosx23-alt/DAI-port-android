@@ -4055,7 +4055,8 @@ EDITS = [
      "#include <memory>\n"
      "\n"
      "// DAO/Warden (BUG-112): app/src/main/cpp/warden_gpu.cc.\n"
-     "extern \"C\" void warden_gpu_submit_note(double milliseconds);\n"),
+     "extern \"C\" void warden_gpu_submit_note(double milliseconds);\n"
+     "extern \"C\" void warden_gpu_pass_end_note();  // Inquisition speed\n"),
     (VKP_C, "the present note's declaration",
      "namespace xe {\n"
      "namespace ui {\n"
@@ -4175,6 +4176,18 @@ EDITS = [
      "  // The sample locations for automatic depth layout transitions and for the\n"
      "  // subpass rasterization state when variableSampleLocations is false.\n"
      "  deferred_command_buffer_.CmdVkBeginRenderPass(\n"),
+    # Inquisition speed (2026-12-27): who ends each render pass (DAI_PASS_SITES=1,
+    # app/src/main/cpp/warden_gpu.cc).
+    (VCP_C, "DAI: render pass ends charged to their callers",
+     "  if (current_render_pass_ == VK_NULL_HANDLE) {\n"
+     "    return;\n"
+     "  }\n"
+     "  deferred_command_buffer_.CmdVkEndRenderPass();\n",
+     "  if (current_render_pass_ == VK_NULL_HANDLE) {\n"
+     "    return;\n"
+     "  }\n"
+     "  warden_gpu_pass_end_note();  // DAO/Warden (Inquisition speed)\n"
+     "  deferred_command_buffer_.CmdVkEndRenderPass();\n"),
     (VCP_C, "3.8: in the traced frame, a timestamp after each render pass",
      "  deferred_command_buffer_.CmdVkEndRenderPass();\n"
      "  current_render_pass_ = VK_NULL_HANDLE;\n"
@@ -4736,6 +4749,22 @@ EDITS = [
     # format - two core features Xenia does not ask for. Session 36: and their 16-bit
     # permutations (FFX_HALF) declare Int16 (the reactive mask, RCAS) besides Float16
     # (below, Vulkan 1.2's) - the Adreno runs 16-bit arithmetic at twice the rate.
+    # Inquisition speed (2026-12-27): every extension the device offers, in one line,
+    # to see whether VK_EXT_external_memory_host (zero-copy guest memory) is there.
+    (VKD_C, "DAI: log the device's offered extensions",
+     "      assert_true(supported_extension_count == supported_extensions.size());\n",
+     "      assert_true(supported_extension_count == supported_extensions.size());\n"
+     "      {\n"
+     "        // DAO/Warden (Inquisition speed): the whole list, enabled or not.\n"
+     "        std::string offered;\n"
+     "        for (const VkExtensionProperties& offered_extension :\n"
+     "             supported_extensions) {\n"
+     "          offered += ' ';\n"
+     "          offered += offered_extension.extensionName;\n"
+     "        }\n"
+     "        XELOGI(\"Vulkan device offers {} extensions:{}\",\n"
+     "               supported_extensions.size(), offered);\n"
+     "      }\n"),
     (VKD_C, "9.4: the storage image and 16-bit features FSR 3.1's passes use",
      "    XE_UI_VULKAN_FEATURE(sparseResidencyBuffer)\n"
      "  }\n",
