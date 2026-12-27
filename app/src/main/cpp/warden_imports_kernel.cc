@@ -1040,8 +1040,16 @@ PPC_FUNC(__imp__MmGetPhysicalAddress) {
   (void)base;
   const uint32_t address = ctx.r3.u32;
   uint32_t result;
-  if (warden::xma::PoolContains(address)) {
-    result = address;  // the XMA context pool lies at its physical address
+  // The XMA context pool lies at its physical address, but answering so for it (0.3.16)
+  // stopped DA2 kicking any context through the register window; 0 (as for any address
+  // outside the physical views) keeps its one working stream. WARDEN_XMA_POOL_PHYSICAL=1
+  // answers for the pool.
+  static const bool pool_physical = [] {
+    const char* v = std::getenv("WARDEN_XMA_POOL_PHYSICAL");
+    return v && v[0] == '1';
+  }();
+  if (pool_physical && warden::xma::PoolContains(address)) {
+    result = address;
   } else {
     xe::Memory* memory = warden::GuestMemory();
     const uint32_t physical = memory ? memory->GetPhysicalAddress(address) : UINT32_MAX;
