@@ -10,3 +10,5 @@ SHA-256 abeaa12a90b945523cb9f6b5f30e6a5c811d91ac5b7dd109edc8d5b03e933f8c
 da2-mobile-release.apk: DA2 Mobile 0.3.8-alpha, signed release build (app id prod.da2recompandroid.duo; installs beside the debug test app; no game files or game code inside).
 SHA-256 825ce6bce244540d281a5ea845bcc7623320f9881f667c27d4bc82bbd0232b57
 Signer SHA-256 cae8373fadf1f82d35faf6352979b37f412b414b6c0b7199a42c77327e2b48da
+
+dai-android-debug-rexglue-test.apk: main build + small resolves deferred and given last frame's data first (DAI_READBACK_SMALL_DEFER=1, DAI_READBACK_SMALL_PREVIOUS=1).
