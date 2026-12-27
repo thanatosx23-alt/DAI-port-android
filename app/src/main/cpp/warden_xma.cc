@@ -167,6 +167,9 @@ std::atomic<uint64_t> g_running_passes{0};
 std::mutex g_kick_log_mutex;
 std::string g_kick_log;
 int g_kick_log_count = 0;
+// Kicks, locks and clears by context in the last 5 s (which contexts the title starts).
+std::array<std::atomic<uint32_t>, 320> g_kicks_by_context{};
+std::array<std::atomic<uint32_t>, 320> g_locks_by_context{};
 std::atomic<uint64_t> g_unknown_releases{0};
 // Calls of each import since the last report: what the title's audio engine does
 // with the decoder, and whether it is polling for progress that never comes.
@@ -517,6 +520,15 @@ void DecoderMain() {
         if (!kicks.empty()) {
           XELOGI("XMA: the first register kicks of the last 5 s:{}", kicks);
         }
+        std::string by;
+        for (uint32_t i = 0; i < kContextCount; ++i) {
+          const uint32_t k = g_kicks_by_context[i].exchange(0, std::memory_order_relaxed);
+          const uint32_t l = g_locks_by_context[i].exchange(0, std::memory_order_relaxed);
+          if (k || l) {
+            by += fmt::format(" {}:{}k/{}l", i, k, l);
+          }
+        }
+        XELOGI("XMA: kicks/locks by context in the last 5 s:{}", by.empty() ? " none" : by);
       }
       const std::string real = warden::xma::TakeRealDecoderCounts();
       if (!real.empty()) {
@@ -587,6 +599,7 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
       }
       Slot& slot = g_slots[index];
       if (kind == 0) {
+        g_kicks_by_context[index].fetch_add(1, std::memory_order_relaxed);
         const uint64_t n = g_register_kicks.fetch_add(1) + 1;
         if (n <= 8) {
           bool allocated;
@@ -622,6 +635,7 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
         Kick();
       } else if (kind == 1) {
         g_register_locks.fetch_add(1);
+        g_locks_by_context[index].fetch_add(1, std::memory_order_relaxed);
         slot.running.store(false, std::memory_order_release);
         slot.enabled.store(false, std::memory_order_release);
       } else {
