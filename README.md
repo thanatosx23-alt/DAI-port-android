@@ -13,3 +13,4 @@ Signer SHA-256 cae8373fadf1f82d35faf6352979b37f412b414b6c0b7199a42c77327e2b48da
 
 da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.9-alpha signed release, sound test (XMA contexts keep decoding until locked).
 SHA-256 d7f5416bb8c84dd78d311082291bcef12b3c5cd94e3fcb71a2e896940d6d623d
+dai-android-debug-rexglue-test.apk: main build + small resolves deferred and given last frame's data first (DAI_READBACK_SMALL_DEFER=1, DAI_READBACK_SMALL_PREVIOUS=1).
