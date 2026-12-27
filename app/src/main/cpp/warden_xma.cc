@@ -648,11 +648,43 @@ void TakeRegisterGroup(uint32_t first_register, int kind) {
 
 void RegisterPoller() {
   uint32_t rotating = 0;
+  // Every word of the window's XMA registers (0x600..0x6FF) as last seen, how often each
+  // changed, and its last value: which registers the title writes (DA2 0.3.16: no kick
+  // seen at all once MmGetPhysicalAddress answered for the pool).
+  static uint32_t seen[256] = {};
+  static uint32_t changes[256] = {};
+  auto next_report = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   for (;;) {
     std::this_thread::sleep_for(std::chrono::microseconds(warden::GuestSuspended() ? 50000 : 500));
     uint8_t* base = Base();
     if (!base) {
       continue;
+    }
+    {
+      const auto* words = reinterpret_cast<const uint32_t*>(base + kRegisterWindow + 4 * 0x600);
+      for (uint32_t i = 0; i < 256; ++i) {
+        if (i == kRegCurrentContextIndex - 0x600) {
+          continue;
+        }
+        const uint32_t v = __atomic_load_n(&words[i], __ATOMIC_RELAXED);
+        if (v != seen[i]) {
+          seen[i] = v;
+          ++changes[i];
+        }
+      }
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_report) {
+        next_report = now + std::chrono::seconds(5);
+        std::string line;
+        for (uint32_t i = 0; i < 256; ++i) {
+          if (changes[i] || (seen[i] && i != 0)) {
+            line += fmt::format(" {:03X}:{}x={:08X}", 0x600 + i, changes[i], seen[i]);
+          }
+          changes[i] = 0;
+        }
+        XELOGI("XMA: register window writes in the last 5 s (register:changes=last):{}",
+               line.empty() ? " none" : line);
+      }
     }
     // Clears and locks before kicks: a title clearing then kicking in one go wants the
     // fresh context decoded.
