@@ -832,7 +832,11 @@ public final class GameActivity extends Activity {
 
         @Override
         public void onExportReport() {
-            if (!guestBooted || exporting) {
+            if (exporting) {
+                return;
+            }
+            if (!guestBooted) {
+                exportLogsOnly();
                 return;
             }
             exportReport();
@@ -1376,6 +1380,25 @@ public final class GameActivity extends Activity {
      * packed into Downloads off the UI thread (DebugReport.export), its name shown - and
      * the game ends.
      */
+    /**
+     * Before Launch (or after a run that ended at it): the logs and exit reports of the
+     * runs so far, with no save and no screenshot - for a game that fails as it starts.
+     */
+    private void exportLogsOnly() {
+        exporting = true;
+        Log.i(TAG, "debug mode: exporting the logs from the launcher");
+        new Thread(() -> {
+            String name = DebugReport.export(GameActivity.this, getFilesDir(), null, 0,
+                    System.currentTimeMillis());
+            handler.post(() -> {
+                exporting = false;
+                android.widget.Toast.makeText(GameActivity.this, name != null
+                        ? "Logs saved to Downloads/Dragon Age II/" + name
+                        : "The logs could not be saved", android.widget.Toast.LENGTH_LONG).show();
+            });
+        }, "debug-logs").start();
+    }
+
     private void exportReport() {
         exporting = true;
         optionsPanel.close();

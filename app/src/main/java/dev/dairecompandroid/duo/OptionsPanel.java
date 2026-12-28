@@ -759,7 +759,14 @@ final class OptionsPanel {
                 || (row == APP_UPDATE_ROW && (!preLaunch || launch.appUpdateName.isEmpty()))
                 || (row == RELEASES_ROW && (!preLaunch || BuildConfig.SOURCE_URL.isEmpty()))
                 || (row == photoRow && preLaunch)
-                || (row == exportRow && (preLaunch || !host.debugMode()));
+                || (row == exportRow && !(host.debugMode() || (preLaunch && logsSaved())));
+    }
+
+    /** Debugging Mode logs from an earlier run, which the launcher can export. */
+    private boolean logsSaved() {
+        File debug = new File(dir, "debug");
+        return new File(debug, "log-current.txt").isFile()
+                || new File(debug, "log-previous.txt").isFile();
     }
 
     private void select(int row) {
@@ -1043,7 +1050,7 @@ final class OptionsPanel {
         values[quitRow].setText("");
         names[photoRow].setText("Photo mode");
         values[photoRow].setText("");
-        names[exportRow].setText("Exit and export save/logs");
+        names[exportRow].setText(preLaunch ? "Export logs" : "Exit and export save/logs");
         values[exportRow].setText("");
         names[aboutRow].setText("About and licences");
         values[aboutRow].setText("");
@@ -1124,6 +1131,10 @@ final class OptionsPanel {
         } else if (selected == aboutRow) {
             text = "The app's version, the plain word that the game is yours and nothing of it"
                     + " ships with the app, and the licences of the code built into it.";
+        } else if (selected == exportRow && preLaunch) {
+            text = "Debugging Mode: puts one .zip in Downloads with the logs of the last runs"
+                    + " and how they ended - for a game that fails as it starts. In the game"
+                    + " this row also makes a save and a screenshot.";
         } else if (selected == exportRow) {
             text = "Debugging Mode: makes a fresh save where the game allows one, ends the game"
                     + " and puts one .zip in Downloads - this run's log and the last one's, the"
