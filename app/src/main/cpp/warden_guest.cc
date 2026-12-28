@@ -448,6 +448,10 @@ bool AttachGuestThreadForHost(const char* name) {
   return AttachCurrentThreadToGuest(name, *g_memory);
 }
 
+namespace xma {
+void PreparePool();  // warden_xma.cc
+}
+
 GuestBoot StartGuest(uint32_t entry_point, xe::Memory& memory) {
   GuestBoot result;
   result.entry_point = entry_point;
@@ -457,6 +461,11 @@ GuestBoot StartGuest(uint32_t entry_point, xe::Memory& memory) {
       result.detail = "could not build the indirect-call table";
     }
     return result;
+  }
+  // DA2's XMA library reads ContextArrayAddress once at start-up, so the context pool
+  // is made now that guest memory is known (GuestMemoryBase) and before the title runs.
+  if (warden::game::IsDragonAge2()) {
+    warden::xma::PreparePool();
   }
 
   // The entry point must itself have been translated, or there is nothing to call.

@@ -219,6 +219,10 @@ bool EnsurePool() {
   if (g_pool.load(std::memory_order_acquire)) {
     return true;
   }
+  if (!Base()) {
+    XELOGE("XMA: no guest memory yet for the context pool");
+    return false;
+  }
   uint32_t base = 0;
   uint32_t size = 0;
   if (warden::AllocatePhysicalMemory(kContextCount * kContextSize, 0x1000, base, size) != 0 ||
