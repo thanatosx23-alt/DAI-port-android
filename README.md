@@ -11,6 +11,6 @@ da2-mobile-release.apk: DA2 Mobile 0.3.8-alpha, signed release build (app id pro
 SHA-256 825ce6bce244540d281a5ea845bcc7623320f9881f667c27d4bc82bbd0232b57
 Signer SHA-256 cae8373fadf1f82d35faf6352979b37f412b414b6c0b7199a42c77327e2b48da
 
-da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.19-alpha signed release, best sound so far (0.3.14 behaviour + logs).
+da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.19-alpha signed release, XMA pool and slot base ready before the game starts (fixes wrong voice slots). SHA-256 7c64d6d3ce1f7c3b8f28dd405c7a69158950d0b229cbf6fffc90f93522d08769.
 SHA-256 28667d09db0811f863591d5396293363051760ced24d635886e5d8ac4984fb75
 dai-android-debug-rexglue-test.apk: main build + small resolves deferred and given last frame's data first (DAI_READBACK_SMALL_DEFER=1, DAI_READBACK_SMALL_PREVIOUS=1).
