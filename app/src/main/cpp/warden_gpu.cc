@@ -1185,6 +1185,10 @@ bool Start(xe::Memory& memory, xe::ui::WindowedAppContext* app_context,
     // while the frame is still recorded: Gavin 2026-12-21 "big improvement", East Road
     // frames ~110 -> ~90-100 ms, readback waits 2.8 -> 1.7 s in 5 s.
     setenv("DAI_SUBMIT_EVERY_DRAWS", "200", 0);
+    // The job system's one-point memory-export draws in a render pass with no
+    // attachments, not the scene's (assemble_runtime.py): Gavin 2026-12-27 "better
+    // speed", Haven frames ~150-185 -> ~90-120 ms in the first minutes.
+    setenv("DAI_MEMEXPORT_EMPTY_PASS", "1", 0);
     XELOGI("GPU: Inquisition - memexport readback, small-resolve readback ({} bytes), "
            "deferred {}, resolve lengths read back ({}), 3D lookup red/blue swap ({})",
            getenv("DAO_HACK_READBACK_SMALL"), getenv("DAI_READBACK_SMALL_DEFER"),
