@@ -72,10 +72,19 @@ PPC_FUNC(__imp__MmFreePhysicalMemory) {
   }
 }
 
-// PVOID MmMapIoSpace(PHYSICAL_ADDRESS address, SIZE_T size, DWORD protect)
+// PVOID MmMapIoSpace(DWORD unknown, PHYSICAL_ADDRESS address, SIZE_T size, DWORD protect)
+//
+// XMA libraries map a context's physical address (unknown 2, size 0x40, protect 0x404)
+// to reach it as device memory. Xenia and ReXGlue answer with the address itself, which
+// is where this runtime keeps such memory (the XMA context pool lies at its physical
+// address); the old answer of 0 sent every such context's writes to guest address 0.
 PPC_FUNC(__imp__MmMapIoSpace) {
   (void)base;
-  XELOGW("[{}] MmMapIoSpace({:08X}, {:X}): no device registers here -> 0",
-         warden::CurrentGuestThreadName(), ctx.r3.u32, ctx.r4.u32);
-  ctx.r3.u64 = 0;
+  static std::atomic<int> said{0};
+  if (said.fetch_add(1) < 24) {
+    XELOGI("[{}] MmMapIoSpace({:X}, {:08X}, {:X}, {:X}) -> {:08X}",
+           warden::CurrentGuestThreadName(), ctx.r3.u32, ctx.r4.u32, ctx.r5.u32,
+           ctx.r6.u32, ctx.r4.u32);
+  }
+  ctx.r3.u64 = ctx.r4.u32;
 }

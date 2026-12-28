@@ -1040,13 +1040,14 @@ PPC_FUNC(__imp__MmGetPhysicalAddress) {
   (void)base;
   const uint32_t address = ctx.r3.u32;
   uint32_t result;
-  // The XMA context pool lies at its physical address, but answering so for it (0.3.16)
-  // stopped DA2 kicking any context through the register window; 0 (as for any address
-  // outside the physical views) keeps its one working stream. WARDEN_XMA_POOL_PHYSICAL=1
-  // answers for the pool.
+  // The XMA context pool lies at its physical address, and DA2's XMA library takes a
+  // context's hardware id from MmGetPhysicalAddress(context) minus ContextArrayAddress.
+  // 0.3.16 answered so but the library had read ContextArrayAddress as 0 (the pool did
+  // not exist yet; warden::xma::PreparePool now makes it before the title starts).
+  // WARDEN_XMA_POOL_PHYSICAL=0 answers 0 for the pool, as before 0.3.19.
   static const bool pool_physical = [] {
     const char* v = std::getenv("WARDEN_XMA_POOL_PHYSICAL");
-    return v && v[0] == '1';
+    return !(v && v[0] == '0');
   }();
   if (pool_physical && warden::xma::PoolContains(address)) {
     result = address;

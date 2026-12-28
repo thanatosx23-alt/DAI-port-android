@@ -46,6 +46,10 @@ void RequestCheat(const std::string& name, const std::string& value);
 #include "xenia/ui/vulkan/vulkan_device.h"
 #include "xenia/ui/vulkan/vulkan_instance.h"
 
+namespace warden::xma {
+void PreparePool();  // warden_xma.cc
+}
+
 // warden_frame_generation.cc: its setting read again as the game boots.
 extern "C" void warden_frame_generation_reread();
 
@@ -759,6 +763,10 @@ void Runtime::LoadTitle(const std::string& game_data_dir) {
     XELOGE("boot: modules: {}", modules_detail);
     guest_boot_.detail = "not attempted - " + modules_detail;
   } else if (boot_image_.loaded && boot_image_.matches_build) {
+    if (game::IsDragonAge2()) {
+      // DA2's XMA library reads ContextArrayAddress once at start-up.
+      warden::xma::PreparePool();
+    }
     guest_boot_ = StartGuest(boot_image_.entry_point, *memory_);
   } else if (boot_image_.loaded) {
     guest_boot_.detail = "not attempted - the image does not match the linked build";

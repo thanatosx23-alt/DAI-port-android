@@ -749,6 +749,16 @@ bool PoolContains(uint32_t address) {
   const uint32_t pool = g_pool.load(std::memory_order_acquire);
   return pool && address >= pool && address < pool + kContextCount * kContextSize;
 }
+
+// DA2's XMA library reads ContextArrayAddress once, at its start-up, before it creates a
+// context (82C641A8 / 82C23148 keep it in a global). A pool made by the first
+// XMACreateContext came too late: the library kept 0, so every hardware id was
+// MmGetPhysicalAddress(context) >> 6 - context 0 for all voices while that answered 0,
+// and ids past the register window (kicks nobody saw) when it answered the pool's
+// address. The pool and the register are ready before the title's first instruction.
+void PreparePool() {
+  EnsurePool();
+}
 }  // namespace warden::xma
 
 PPC_FUNC(__imp__XMACreateContext) {
