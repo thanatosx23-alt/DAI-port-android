@@ -4244,6 +4244,82 @@ EDITS = [
      "  }\n"
      "  warden_gpu_pass_end_note();  // DAO/Warden (Inquisition speed)\n"
      "  deferred_command_buffer_.CmdVkEndRenderPass();\n"),
+    # Inquisition speed (2026-12-28): a render pass covered the whole framebuffer - for
+    # the EDRAM strips 640x4096 and the like, though a shadow slice draws into 640x640
+    # of it - so the Adreno loaded and stored every tile of the strip. DAI_RENDER_AREA=1
+    # begins a pass over the draw's scissor only, and begins it again, over both, when
+    # a later draw in it reaches outside (attachments outside the render area keep
+    # their contents).
+    (VCP_C, "DAI: the render area grown to the draw's scissor",
+     "    const VulkanRenderTargetCache::Framebuffer* framebuffer) {\n"
+     "  SubmitBarriers(false);\n",
+     "    const VulkanRenderTargetCache::Framebuffer* framebuffer) {\n"
+     "  SubmitBarriers(false);\n"
+     "  // DAO/Warden (Inquisition speed): DAI_RENDER_AREA=1 - the pass's render area.\n"
+     "  static const bool dai_render_area_on = [] {\n"
+     "    const char* v = std::getenv(\"DAI_RENDER_AREA\");\n"
+     "    return v && std::atoi(v) != 0;\n"
+     "  }();\n"
+     "  VkRect2D dai_area;\n"
+     "  dai_area.offset.x = 0;\n"
+     "  dai_area.offset.y = 0;\n"
+     "  dai_area.extent = framebuffer->host_extent;\n"
+     "  if (dai_render_area_on) {\n"
+     "    // The draw's scissor, inside the framebuffer.\n"
+     "    const int32_t fw = int32_t(framebuffer->host_extent.width);\n"
+     "    const int32_t fh = int32_t(framebuffer->host_extent.height);\n"
+     "    int32_t x0 = std::clamp(dynamic_scissor_.offset.x, int32_t(0), fw);\n"
+     "    int32_t y0 = std::clamp(dynamic_scissor_.offset.y, int32_t(0), fh);\n"
+     "    int32_t x1 = std::clamp(int32_t(int64_t(dynamic_scissor_.offset.x) +\n"
+     "                                    int64_t(dynamic_scissor_.extent.width)),\n"
+     "                            x0, fw);\n"
+     "    int32_t y1 = std::clamp(int32_t(int64_t(dynamic_scissor_.offset.y) +\n"
+     "                                    int64_t(dynamic_scissor_.extent.height)),\n"
+     "                            y0, fh);\n"
+     "    if (x1 <= x0 || y1 <= y0) {\n"
+     "      // Nothing drawn: the smallest area (no other draw can be outside less).\n"
+     "      x0 = 0;\n"
+     "      y0 = 0;\n"
+     "      x1 = std::min(fw, int32_t(1));\n"
+     "      y1 = std::min(fh, int32_t(1));\n"
+     "    }\n"
+     "    if (current_render_pass_ == render_pass && current_framebuffer_ == framebuffer) {\n"
+     "      const VkRect2D& a = dai_current_render_area_;\n"
+     "      const int32_t ax1 = a.offset.x + int32_t(a.extent.width);\n"
+     "      const int32_t ay1 = a.offset.y + int32_t(a.extent.height);\n"
+     "      if (x0 < a.offset.x || y0 < a.offset.y || x1 > ax1 || y1 > ay1) {\n"
+     "        // Outside the pass's area: the pass ends and begins again over both.\n"
+     "        x0 = std::min(x0, a.offset.x);\n"
+     "        y0 = std::min(y0, a.offset.y);\n"
+     "        x1 = std::max(x1, ax1);\n"
+     "        y1 = std::max(y1, ay1);\n"
+     "        static uint64_t dai_area_regrown = 0;\n"
+     "        if ((++dai_area_regrown & (dai_area_regrown - 1)) == 0) {\n"
+     "          XELOGI(\"DAI render area: pass begun again, larger, #{}\", dai_area_regrown);\n"
+     "        }\n"
+     "        EndRenderPass();\n"
+     "      }\n"
+     "    }\n"
+     "    dai_area.offset.x = x0;\n"
+     "    dai_area.offset.y = y0;\n"
+     "    dai_area.extent.width = uint32_t(x1 - x0);\n"
+     "    dai_area.extent.height = uint32_t(y1 - y0);\n"
+     "  }\n"),
+    (VCP_C, "DAI: the render area used",
+     "  render_pass_begin_info.renderArea.offset.x = 0;\n"
+     "  render_pass_begin_info.renderArea.offset.y = 0;\n"
+     "  // TODO(Triang3l): Actual dirty width / height in the deferred command\n"
+     "  // buffer.\n"
+     "  render_pass_begin_info.renderArea.extent = framebuffer->host_extent;\n",
+     "  // DAO/Warden (Inquisition speed): the whole framebuffer, or with DAI_RENDER_AREA\n"
+     "  // the draws' scissors so far.\n"
+     "  render_pass_begin_info.renderArea = dai_area;\n"
+     "  dai_current_render_area_ = dai_area;\n"),
+    (VCP_H, "DAI: the open pass's render area",
+     "  VkRect2D dynamic_scissor_;\n",
+     "  VkRect2D dynamic_scissor_;\n"
+     "  // DAO/Warden (Inquisition speed): the render area of the pass begun last.\n"
+     "  VkRect2D dai_current_render_area_ = {};\n"),
     (VCP_C, "3.8: in the traced frame, a timestamp after each render pass",
      "  deferred_command_buffer_.CmdVkEndRenderPass();\n"
      "  current_render_pass_ = VK_NULL_HANDLE;\n"
