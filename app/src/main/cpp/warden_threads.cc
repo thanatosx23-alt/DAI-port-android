@@ -143,6 +143,8 @@ bool WaitUntil(std::unique_lock<std::mutex>& lock, const Deadline& deadline,
   return WaitCondition().wait_until(lock, deadline.at, ready);
 }
 
+extern "C" void warden_perf_hint_register_thread();
+
 // What a thread created by ExCreateThread does on its host thread.
 void* GuestThreadMain(void* argument) {
   std::shared_ptr<GuestThread> thread(static_cast<std::shared_ptr<GuestThread>*>(argument)[0]);
@@ -153,6 +155,7 @@ void* GuestThreadMain(void* argument) {
   // kept for the main thread and the efficiency cores for the OS (ARCHITECTURE.md §6).
   Affinity::Get().PinCurrentThreadToPerformance();
   pthread_setname_np(pthread_self(), thread->name.c_str());
+  warden_perf_hint_register_thread();  // Inquisition speed: ADPF hints
 
   {
     std::unique_lock<std::mutex> lock(WaitMutex());

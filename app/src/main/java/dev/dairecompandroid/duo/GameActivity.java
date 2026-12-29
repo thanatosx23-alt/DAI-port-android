@@ -361,6 +361,7 @@ public final class GameActivity extends Activity {
                     touchControls.start();
                     photoOverlay.start();
                     watchBatterySaver();
+                    probeGameSettings();
                     // The report stays in logcat; what the surface shows is the game.
                     pollKeyboard();
                 } else {
@@ -527,6 +528,34 @@ public final class GameActivity extends Activity {
 
     /** PLAN 10.7: how the last session ended (LastExit), "" when as asked. */
     private String lastExit = "";
+
+    /**
+     * Inquisition speed (2026-12-29): what the phone offers of Android's own game settings,
+     * once, into the run's log - sustained performance mode, the game mode Android or the
+     * maker's game tools put the app in, the thermal state and headroom.
+     */
+    private void probeGameSettings() {
+        try {
+            PowerManager power = getSystemService(PowerManager.class);
+            String gameMode = "none";
+            android.app.GameManager games = getSystemService(android.app.GameManager.class);
+            if (games != null) {
+                int mode = games.getGameMode();
+                gameMode = mode == 0 ? "unsupported" : mode == 1 ? "standard"
+                        : mode == 2 ? "performance" : mode == 3 ? "battery"
+                        : mode == 4 ? "custom" : String.valueOf(mode);
+            }
+            NativeBridge.logNote("android game settings: sustained performance mode "
+                    + (power != null && power.isSustainedPerformanceModeSupported()
+                            ? "supported" : "not supported")
+                    + ", game mode " + gameMode
+                    + ", thermal status " + (power != null ? power.getCurrentThermalStatus() : -1)
+                    + ", headroom in 10 s " + (power != null ? power.getThermalHeadroom(10) : -1)
+                    + ", battery saver " + (power != null && power.isPowerSaveMode()));
+        } catch (RuntimeException e) {
+            NativeBridge.logNote("android game settings: probe failed: " + e);
+        }
+    }
 
     private void watchBatterySaver() {
         if (batterySaverReceiver != null) {

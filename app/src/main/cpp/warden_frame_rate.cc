@@ -43,6 +43,8 @@
 // at the start; 0 without frame generation).
 extern "C" uint32_t warden_frame_generation_count();
 
+extern "C" void warden_perf_hint_frame();
+
 namespace warden {
 
 namespace {
@@ -117,6 +119,7 @@ void SetFrameRateCap(int frames_per_second) {
 double TitleFrameRate() { return double(FrameRate()) / Multiplier(); }
 
 void FrameSwapped() {
+  warden_perf_hint_frame();  // Inquisition speed: ADPF hints
   // A frame not handed over by the next swap is paced then.
   if (t_frame_pending) {
     PaceFrame();

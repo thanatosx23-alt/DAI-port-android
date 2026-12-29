@@ -1,0 +1,152 @@
+// Inquisition speed (2026-12-29): Android's performance hints (ADPF) for the game's
+// threads. The Fold is heat-bound: with a phone cooler Haven holds ~12 fps, without one the
+// CPU heats to ~90 C, Android cuts its clock from ~2.6 to ~1.6 GHz and the game falls to
+// ~10. A hint session tells the CPU governor how long each frame's work took against a
+// target, so it can pick clocks and cores for it instead of running flat out until the
+// thermal limit steps in.
+//
+// The probe (always): logs once what the phone offers - whether a hint manager exists and
+// its preferred update rate. DAI_PERF_HINTS=1 (test builds): a session over the game's own
+// threads and the GPU command thread, made once the game has run 300 frames (its threads
+// are up by then), each frame reported at the swap. DAI_PERF_HINT_TARGET_MS (default 83,
+// ~12 fps: what the phone sustains) is the target; DAI_PERF_HINT_EFFICIENT=1 (default on)
+// asks for power efficiency where the phone supports it (Android 15).
+
+#include <android/performance_hint.h>
+#include <dlfcn.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
+#include "xenia/base/logging.h"
+
+namespace {
+
+std::mutex g_mutex;
+std::vector<int32_t> g_tids;
+APerformanceHintSession* g_session = nullptr;
+bool g_failed = false;
+bool g_probed = false;
+uint64_t g_frames = 0;
+uint64_t g_reports = 0;
+std::chrono::steady_clock::time_point g_last{};
+
+bool HintsOn() {
+  static const bool on = [] {
+    const char* v = std::getenv("DAI_PERF_HINTS");
+    return v && std::atoi(v) != 0;
+  }();
+  return on;
+}
+
+int64_t TargetNanos() {
+  static const int64_t target = [] {
+    const char* v = std::getenv("DAI_PERF_HINT_TARGET_MS");
+    const long ms = v ? std::strtol(v, nullptr, 10) : 83;
+    return int64_t(ms > 0 ? ms : 83) * 1000000;
+  }();
+  return target;
+}
+
+void Probe() {
+  g_probed = true;
+  APerformanceHintManager* manager = APerformanceHint_getManager();
+  if (!manager) {
+    XELOGI("perf hints: the phone offers no hint manager");
+    return;
+  }
+  XELOGI("perf hints: hint manager present, preferred update rate {} ms; sessions {}",
+         APerformanceHint_getPreferredUpdateRateNanos(manager) / 1000000.0,
+         HintsOn() ? "on (DAI_PERF_HINTS)" : "off");
+}
+
+void CreateSession() {
+  APerformanceHintManager* manager = APerformanceHint_getManager();
+  std::vector<int32_t> tids = g_tids;
+  if (!manager || tids.empty()) {
+    g_failed = true;
+    return;
+  }
+  // The newest threads are the game's busiest (job workers, the main thread); a session
+  // takes a limited number.
+  if (tids.size() > 16) {
+    tids.erase(tids.begin(), tids.end() - 16);
+  }
+  g_session = APerformanceHint_createSession(manager, tids.data(), tids.size(), TargetNanos());
+  if (!g_session) {
+    g_failed = true;
+    XELOGE("perf hints: the session over {} threads was refused", tids.size());
+    return;
+  }
+  const char* eff = std::getenv("DAI_PERF_HINT_EFFICIENT");
+  const bool efficient = !eff || std::atoi(eff) != 0;
+  int eff_result = -1;
+  if (efficient) {
+    // Android 15 and later; looked up so older phones still load the library.
+    using SetEfficiency = int (*)(APerformanceHintSession*, bool);
+    auto set = reinterpret_cast<SetEfficiency>(
+        dlsym(RTLD_DEFAULT, "APerformanceHint_setPreferPowerEfficiency"));
+    if (set) {
+      eff_result = set(g_session, true);
+    }
+  }
+  XELOGI("perf hints: session over {} threads, target {} ms, power efficiency {}",
+         tids.size(), TargetNanos() / 1000000,
+         !efficient ? "not asked" : eff_result == 0 ? "on" : "not offered");
+}
+
+}  // namespace
+
+// Each guest thread and the GPU command thread, as they start.
+extern "C" void warden_perf_hint_register_thread() {
+  const int32_t tid = int32_t(syscall(SYS_gettid));
+  std::lock_guard<std::mutex> lock(g_mutex);
+  for (int32_t t : g_tids) {
+    if (t == tid) {
+      return;
+    }
+  }
+  if (g_tids.size() < 64) {
+    g_tids.push_back(tid);
+  }
+}
+
+// At each of the game's swaps.
+extern "C" void warden_perf_hint_frame() {
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_probed) {
+    Probe();
+  }
+  const auto last = g_last;
+  g_last = now;
+  if (!HintsOn() || g_failed) {
+    return;
+  }
+  ++g_frames;
+  if (!g_session) {
+    if (g_frames >= 300) {
+      CreateSession();
+    }
+    return;
+  }
+  if (last == std::chrono::steady_clock::time_point{}) {
+    return;
+  }
+  const int64_t ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count();
+  if (ns <= 0 || ns > 2000000000) {
+    return;  // a pause (menu, load): not a frame's work
+  }
+  const int result = APerformanceHint_reportActualWorkDuration(g_session, ns);
+  ++g_reports;
+  if ((g_reports & (g_reports - 1)) == 0 && g_reports >= 64) {
+    XELOGI("perf hints: {} frames reported, the last {:.1f} ms (result {})", g_reports,
+           ns / 1000000.0, result);
+  }
+}
