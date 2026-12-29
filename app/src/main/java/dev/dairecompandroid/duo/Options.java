@@ -567,16 +567,23 @@ final class Options {
                             + " back where it started.",
                 }).asAction(),
         // PLAN 10.16 (the owner picked it, 2026-11-01): the game's language, as the console
-        // would say it (warden_imports_kernel.cc's ExGetXConfigSetting). The disc has the
-        // text in English, Spanish and Italian; the voices are English in all three. From
+        // would say it (warden_imports_kernel.cc's ExGetXConfigSetting, XGetLanguage for
+        // Dragon Age II). Origins' disc has the text in English, Spanish and Italian. From
         // the next start.
         new Option("language", "Language", "en", false,
-                new String[] {"en", "es", "it"},
-                new String[] {"English", "Español", "Italiano"},
+                // Dragon Age II's USA disc has seven (En/Fr/De/Es/It/Pl/Ru): the last four
+                // are offered in DA2 Mobile only (allowed).
+                new String[] {"en", "es", "it", "fr", "de", "pl", "ru"},
+                new String[] {"English", "Español", "Italiano", "Français", "Deutsch",
+                    "Polski", "Русский"},
                 new String[] {
                     "The game's text in English.",
-                    "El texto del juego en español (las voces, en inglés).",
-                    "Il testo del gioco in italiano (le voci in inglese).",
+                    "El texto del juego en español.",
+                    "Il testo del gioco in italiano.",
+                    "Le texte du jeu en français.",
+                    "Der Text des Spiels auf Deutsch.",
+                    "Tekst gry po polsku.",
+                    "Текст игры на русском языке.",
                 }),
         // PLAN 10.14 (the owner picked it, 2026-11-01): upstream's cheats - the developers'
         // own debug scripts, run at the next frame of play (warden_game.cc's RunCheats). In
@@ -733,7 +740,15 @@ final class Options {
             java.util.Arrays.asList("640x480", "960x720", "1280x960", "1440x1080"));
 
     /** PLAN 9.22: whether the value is offered - Rendering resolution only its aspect's sizes. */
+    /** Languages only Dragon Age II's disc carries (Origins' has English, Spanish, Italian). */
+    private static final java.util.Set<String> DA2_ONLY_LANGUAGES =
+            new java.util.HashSet<>(java.util.Arrays.asList("fr", "de", "pl", "ru"));
+
     static boolean allowed(File dir, Option option, String value) {
+        if (option.file.equals("language")) {
+            return !DA2_ONLY_LANGUAGES.contains(value)
+                    || BuildConfig.APPLICATION_ID.contains("da2recompandroid");
+        }
         if (!option.file.equals("resolution")) {
             return true;
         }
@@ -751,7 +766,7 @@ final class Options {
             return value != null && allowed(dir, option, value) ? value : resolutionDefault(dir);
         }
         String value = readKnown(dir, option);
-        return value != null ? value : option.defaultValue;
+        return value != null && allowed(dir, option, value) ? value : option.defaultValue;
     }
 
     /** The file's value if it is one of the option's, else null. */
