@@ -105,21 +105,21 @@ final class AppUpdate {
 
     /** The launcher's row, while there is one. */
     String rowName() {
-        return "Update available: " + version;
+        return Tr.f("Update available: {0}", version);
     }
 
     String rowValue() {
         switch (state) {
             case AVAILABLE:
-                return "Download & install";
+                return Tr.t("Download & install");
             case MANUAL:
-                return "Manual update";
+                return Tr.t("Manual update");
             case DOWNLOADING:
-                return "Downloading " + percent + "%";
+                return Tr.f("Downloading {0}%", percent);
             case INSTALLING:
-                return "Installing…";
+                return Tr.t("Installing…");
             case FAILED:
-                return "Try again";
+                return Tr.t("Try again");
             default:
                 return "";
         }
@@ -129,18 +129,18 @@ final class AppUpdate {
         long megabytes = size / (1024 * 1024);
         switch (state) {
             case AVAILABLE:
-                return "Downloads " + megabytes + " MB and installs " + version + " over this"
+                return Tr.f("Downloads {0} MB and installs {1} over this"
                         + " version. Your saves, game data and settings stay. Android asks you to"
-                        + " confirm; open the app again after it installs.";
+                        + " confirm; open the app again after it installs.", megabytes, version);
             case MANUAL:
-                return whyManual + " Select to open the release's page.";
+                return whyManual + " " + Tr.t("Select to open the release's page.");
             case DOWNLOADING:
-                return "Downloading " + version + ". Launching the game cancels it.";
+                return Tr.f("Downloading {0}. Launching the game cancels it.", version);
             case INSTALLING:
-                return "Confirm the install in Android's dialog. Open the app again after it"
-                        + " installs.";
+                return Tr.t("Confirm the install in Android's dialog. Open the app again after it"
+                        + " installs.");
             case FAILED:
-                return "The update failed: " + failure + " Nothing was changed.";
+                return Tr.f("The update failed: {0} Nothing was changed.", failure);
             default:
                 return "";
         }

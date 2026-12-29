@@ -114,9 +114,9 @@ final class SaveBin {
         e.who = info[0];
         e.time = new File(folder, "Saves/savegame.das").lastModified();
         String when = new SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(new Date(e.time));
-        e.what = (info[1].isEmpty() ? "A save" : info[1]) + "  (" + when + ")"
-                + (m.matches() && m.group(3).equals("a") ? "  autosave" : "")
-                + (earlier ? "  earlier copy" : "");
+        e.what = (info[1].isEmpty() ? Tr.t("A save") : info[1]) + "  (" + when + ")"
+                + (m.matches() && m.group(3).equals("a") ? "  " + Tr.t("autosave") : "")
+                + (earlier ? "  " + Tr.t("earlier copy") : "");
         e.earlier = earlier;
         return e;
     }
@@ -221,7 +221,7 @@ final class SaveBin {
 
         String name(String id) {
             String who = names.get(id);
-            return who != null ? who : "Unnamed character (" + id + ")";
+            return who != null ? who : Tr.f("Unnamed character ({0})", id);
         }
 
         int tickedIn(List<Entry> list) {
@@ -263,15 +263,15 @@ final class SaveBin {
         void showCharacters() {
             LinearLayout rows = page();
             View[] focus = new View[1];
-            addRow(rows, () -> bold("Everything (" + plural(all.size()) + ")"),
+            addRow(rows, () -> bold(Tr.f("Everything ({0})", plural(all.size()))),
                     () -> ticked.size() == all.size(), () -> flip(all), null);
             for (Map.Entry<String, List<Entry>> g : groups.entrySet()) {
                 String id = g.getKey();
                 List<Entry> saves = g.getValue();
                 View label = addRow(rows, () -> {
                     int t = tickedIn(saves);
-                    String detail = plural(saves.size()) + ", last " + when(saves.get(0).time)
-                            + (t > 0 && t < saves.size() ? " - " + t + " ticked" : "");
+                    String detail = Tr.f("{0}, last {1}", plural(saves.size()), when(saves.get(0).time))
+                            + (t > 0 && t < saves.size() ? Tr.f(" - {0} ticked", t) : "");
                     SpannableString s = new SpannableString(name(id) + "\n" + detail);
                     s.setSpan(new StyleSpan(Typeface.BOLD), 0, name(id).length(),
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -295,7 +295,7 @@ final class SaveBin {
         void showCharacter(String id) {
             List<Entry> saves = groups.get(id);
             LinearLayout rows = page();
-            addRow(rows, () -> bold("All of " + name(id) + "'s saves (" + plural(saves.size()) + ")"),
+            addRow(rows, () -> bold(Tr.f("All of {0}'s saves ({1})", name(id), plural(saves.size()))),
                     () -> tickedIn(saves) == saves.size(), () -> flip(saves), null);
             for (Entry e : saves) {
                 addRow(rows, () -> e.what, () -> ticked.contains(e), () -> {
@@ -370,7 +370,7 @@ final class SaveBin {
             scroll.addView(rows);
             AlertDialog.Builder b = builder().setTitle(heading).setView(scroll)
                     .setPositiveButton(positive, (d, w) -> act(onPositive))
-                    .setNegativeButton("Back", (d, w) -> onBack.run())
+                    .setNegativeButton(Tr.t("Back"), (d, w) -> onBack.run())
                     .setOnCancelListener(d -> onBack.run());
             if (neutral != null) {
                 b.setNeutralButton(neutral, (d, w) -> act(onNeutral));
@@ -415,13 +415,14 @@ final class SaveBin {
     private void choose(String title, List<Entry> entries, String empty,
                         String positive, Action onPositive, String neutral, Action onNeutral) {
         if (entries.isEmpty()) {
-            builder().setTitle(title).setMessage(empty)
-                    .setPositiveButton("Back", (d, w) -> back.run())
+            builder().setTitle(Tr.t(title)).setMessage(Tr.t(empty))
+                    .setPositiveButton(Tr.t("Back"), (d, w) -> back.run())
                     .setOnCancelListener(d -> back.run())
                     .show();
             return;
         }
-        new Picker(title, entries, positive, onPositive, neutral, onNeutral).showCharacters();
+        new Picker(Tr.t(title), entries, Tr.t(positive), onPositive,
+                neutral == null ? null : Tr.t(neutral), onNeutral).showCharacters();
     }
 
     private int dp(int value) {
@@ -439,7 +440,7 @@ final class SaveBin {
     }
 
     private static String plural(int n) {
-        return n == 1 ? "1 save" : n + " saves";
+        return n == 1 ? Tr.t("1 save") : Tr.f("{0} saves", n);
     }
 
     // ---- deleting ----
@@ -471,11 +472,10 @@ final class SaveBin {
         Log.i(TAG, "saves: " + moved + " of " + chosen.size() + " moved to the recycle bin ("
                 + batch.getName() + ", " + whole.size() + " whole character(s))");
         message(moved == chosen.size()
-                ? plural(moved) + (earlier == 0 ? "" : " and " + (earlier == 1
-                        ? "1 earlier copy the game kept" : earlier + " earlier copies the game kept"))
-                        + " moved to the recycle bin. Recycle bin, on the Saves page, puts"
-                        + (moved + earlier == 1 ? " it" : " them") + " back."
-                : moved + " of " + chosen.size() + " moved to the recycle bin; the rest could not be moved.");
+                ? Tr.f("Moved to the recycle bin: {0}.", plural(moved))
+                        + (earlier == 0 ? "" : Tr.f(" Earlier copies the game kept, moved with them: {0}.", earlier))
+                        + Tr.t(" Recycle bin, on the Saves page, puts them back.")
+                : Tr.f("{0} of {1} moved to the recycle bin; the rest could not be moved.", moved, chosen.size()));
     }
 
     private static boolean move(File folder, File display, File to) {
@@ -528,22 +528,16 @@ final class SaveBin {
             Log.i(TAG, "saves: " + e.slot + " restored from the recycle bin as " + slot);
             tidy(e.batch);
         }
-        message(restored == 0 ? "Nothing could be restored."
-                : plural(restored) + " restored. " + (restored == 1 ? "It is" : "They are")
-                        + " in the game's Load Game list."
-                        + (moved == 0 ? "" : restored == 1
-                                ? " Its own slot had been taken since, so it is in the character's next slot."
-                                : " " + (moved == 1 ? "One save's own slot had been taken since, so it is"
-                                        : moved + " saves' own slots had been taken since, so they are")
-                                        + " in the character's next slot."));
+        message(restored == 0 ? Tr.t("Nothing could be restored.")
+                : Tr.f("Restored: {0}. They are in the game's Load Game list.", plural(restored))
+                        + (moved == 0 ? "" : Tr.f(" Saves whose own slot had been taken since are in"
+                                + " the character's next slot: {0}.", moved)));
     }
 
     private void confirmPurge(List<Entry> chosen) {
-        builder().setTitle("Are you sure?")
-                .setMessage("Delete " + (chosen.size() == 1 ? "this save" : "these " + chosen.size() + " saves")
-                        + " for good? " + (chosen.size() == 1 ? "It" : "They")
-                        + " cannot be brought back.")
-                .setPositiveButton("Delete for good", (d, w) -> {
+        builder().setTitle(Tr.t("Are you sure?"))
+                .setMessage(Tr.f("Delete for good: {0}? This cannot be undone.", plural(chosen.size())))
+                .setPositiveButton(Tr.t("Delete for good"), (d, w) -> {
                     int gone = 0;
                     for (Entry e : chosen) {
                         deleteTree(e.folder);
@@ -554,9 +548,9 @@ final class SaveBin {
                         tidy(e.batch);
                     }
                     Log.i(TAG, "saves: " + gone + " deleted for good from the recycle bin");
-                    message(plural(gone) + " deleted for good.");
+                    message(Tr.f("Deleted for good: {0}.", plural(gone)));
                 })
-                .setNegativeButton("Cancel", (d, w) -> showBin())
+                .setNegativeButton(Tr.t("Cancel"), (d, w) -> showBin())
                 .setOnCancelListener(d -> showBin())
                 .show();
     }
@@ -608,7 +602,7 @@ final class SaveBin {
 
     private void message(String text) {
         builder().setMessage(text)
-                .setPositiveButton("OK", (d, w) -> back.run())
+                .setPositiveButton(Tr.t("OK"), (d, w) -> back.run())
                 .setOnCancelListener(d -> back.run())
                 .show();
     }

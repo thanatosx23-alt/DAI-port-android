@@ -164,11 +164,11 @@ final class SaveRestore {
         List<Kept> kept = list(filesDir);
         AlertDialog.Builder builder = new AlertDialog.Builder(activity,
                 android.R.style.Theme_DeviceDefault_Dialog_Alert);
-        builder.setTitle("Restore an earlier save");
+        builder.setTitle(Tr.t("Restore an earlier save"));
         if (kept.isEmpty()) {
-            builder.setMessage("No earlier saves are kept yet. When the game writes over a"
-                    + " save, the one it replaces is kept here.");
-            builder.setPositiveButton("Close", (d, w) -> done.run());
+            builder.setMessage(Tr.t("No earlier saves are kept yet. When the game writes over a"
+                    + " save, the one it replaces is kept here."));
+            builder.setPositiveButton(Tr.t("Close"), (d, w) -> done.run());
             builder.setOnCancelListener(d -> done.run());
             builder.show();
             return;
@@ -180,24 +180,24 @@ final class SaveRestore {
         builder.setItems(labels, (dialog, which) -> {
             Kept k = kept.get(which);
             new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Put this save back?")
-                    .setMessage(k.label + "\n\nThe save in its slot now is kept instead, so"
-                            + " this can be undone the same way.")
-                    .setPositiveButton("Restore", (d, w) -> {
+                    .setTitle(Tr.t("Put this save back?"))
+                    .setMessage(k.label + "\n\n" + Tr.t("The save in its slot now is kept instead, so"
+                            + " this can be undone the same way."))
+                    .setPositiveButton(Tr.t("Restore"), (d, w) -> {
                         boolean ok = restore(k);
                         new AlertDialog.Builder(activity,
                                 android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                                .setMessage(ok ? "Restored. It is in the game's Load Game list."
-                                        : "It could not be restored; nothing was changed.")
-                                .setPositiveButton("OK", (d2, w2) -> done.run())
+                                .setMessage(ok ? Tr.t("Restored. It is in the game's Load Game list.")
+                                        : Tr.t("It could not be restored; nothing was changed."))
+                                .setPositiveButton(Tr.t("OK"), (d2, w2) -> done.run())
                                 .setOnCancelListener(d2 -> done.run())
                                 .show();
                     })
-                    .setNegativeButton("Cancel", (d, w) -> done.run())
+                    .setNegativeButton(Tr.t("Cancel"), (d, w) -> done.run())
                     .setOnCancelListener(d -> done.run())
                     .show();
         });
-        builder.setNegativeButton("Close", (d, w) -> done.run());
+        builder.setNegativeButton(Tr.t("Close"), (d, w) -> done.run());
         builder.setOnCancelListener(d -> done.run());
         builder.show();
     }

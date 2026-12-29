@@ -48,12 +48,12 @@ final class AboutPage {
             // The version is a nicety.
         }
         String[] items = new String[entries.size() + 1];
-        items[0] = "About this app";
+        items[0] = Tr.t("About this app");
         for (int i = 0; i < entries.size(); i++) {
             items[i + 1] = entries.get(i).name + "  -  " + entries.get(i).licence;
         }
         final String appVersion = version;
-        builder(activity).setTitle("About and licences")
+        builder(activity).setTitle(Tr.t("About and licences"))
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
                         text(activity, "DA2 Mobile", about(appVersion),
@@ -64,36 +64,36 @@ final class AboutPage {
                                 () -> show(activity, done));
                     }
                 })
-                .setNegativeButton("Close", (d, w) -> done.run())
+                .setNegativeButton(Tr.t("Close"), (d, w) -> done.run())
                 .setOnCancelListener(d -> done.run())
                 .show();
     }
 
     private static String about(String version) {
-        return "Version " + version
+        return Tr.t("Version") + " " + version
                 + (BuildConfig.RELEASE_NAME.isEmpty() ? "" : " - " + BuildConfig.RELEASE_NAME)
                 + ", commit " + BuildConfig.GIT_COMMIT + ".\n\n"
-                + "Dragon Age II is BioWare's and Electronic Arts' game, and this app"
+                + Tr.t("Dragon Age II is BioWare's and Electronic Arts' game, and this app"
                 + " holds none of it. It plays the copy you own: the game's program is"
-                + " translated from your disc's executables,"
-                + " and the game's pictures, sounds"
+                + " translated from your disc's executables, and the game's pictures, sounds"
                 + " and words are read from your own copied disc files. It is not made, endorsed"
-                + " or supported by BioWare or Electronic Arts.\n\n"
-                + "The app has no online functions: it never connects to the internet.\n\n"
-                + "The app is free software under the GNU General Public License, version 3"
+                + " or supported by BioWare or Electronic Arts.") + "\n\n"
+                + Tr.t("The app has no online functions: it never connects to the internet.")
+                + "\n\n"
+                + Tr.t("The app is free software under the GNU General Public License, version 3"
                 + " or any later version (the first entry on the previous page has its text),"
-                + " and comes with no warranty. "
+                + " and comes with no warranty.") + " "
                 + (BuildConfig.SOURCE_URL.isEmpty()
-                        ? "Its complete source is the repository it was built from."
-                        : "Its complete source: " + BuildConfig.SOURCE_URL + ".")
-                + " It is built mainly on DAORecomp (github.com/96dot/Dragon-Age-Origins-Recomp)"
-                + " and Xenia.\n\n"
-                + "It is built on the work of the projects listed on the previous page, each"
+                        ? Tr.t("Its complete source is the repository it was built from.")
+                        : Tr.t("Its complete source:") + " " + BuildConfig.SOURCE_URL + ".")
+                + " " + Tr.t("It is built mainly on DAORecomp (github.com/96dot/Dragon-Age-Origins-Recomp)"
+                + " and Xenia.") + "\n\n"
+                + Tr.t("It is built on the work of the projects listed on the previous page, each"
                 + " under its own licence - tap one for its full text, its version and where"
                 + " its source is. lsfg-vk is under the GNU GPL 3.0, and FFmpeg and libmspack"
                 + " under the GNU LGPL 2.1: their sources are at the addresses given there."
                 + " Lossless Scaling's shaders, which frame generation uses, are read from"
-                + " your own copy of Lossless.dll; the app does not include them.";
+                + " your own copy of Lossless.dll; the app does not include them.");
     }
 
     private static List<Entry> index(Activity activity) {
@@ -133,7 +133,7 @@ final class AboutPage {
         scroll.addView(view);
         builder(activity).setTitle(title)
                 .setView(scroll)
-                .setPositiveButton("Back", (d, w) -> back.run())
+                .setPositiveButton(Tr.t("Back"), (d, w) -> back.run())
                 .setOnCancelListener(d -> back.run())
                 .show();
     }

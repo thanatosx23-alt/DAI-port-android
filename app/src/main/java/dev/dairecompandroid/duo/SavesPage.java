@@ -104,10 +104,11 @@ final class SavesPage {
     void show() {
         SaveBin bin = new SaveBin(activity, filesDir, this::show);
         int binned = bin.count();
-        String[] items = {"Export all saves", "Export one save", "Import saves from a .zip",
-            "Delete saves", "Recycle bin" + (binned == 0 ? "" : " (" + binned + ")"),
-            "Restore an earlier save"};
-        builder().setTitle("Saves")
+        String[] items = {Tr.t("Export all saves"), Tr.t("Export one save"),
+            Tr.t("Import saves from a .zip"), Tr.t("Delete saves"),
+            Tr.t("Recycle bin") + (binned == 0 ? "" : " (" + binned + ")"),
+            Tr.t("Restore an earlier save")};
+        builder().setTitle(Tr.t("Saves"))
                 .setItems(items, (d, which) -> {
                     switch (which) {
                         case 0:
@@ -130,7 +131,7 @@ final class SavesPage {
                             break;
                     }
                 })
-                .setNegativeButton("Close", (d, w) -> done.run())
+                .setNegativeButton(Tr.t("Close"), (d, w) -> done.run())
                 .setOnCancelListener(d -> done.run())
                 .show();
     }
@@ -140,7 +141,7 @@ final class SavesPage {
     private void exportAll() {
         List<File> saves = saves();
         if (saves.isEmpty()) {
-            message("There are no saves yet.", this::show);
+            message(Tr.t("There are no saves yet."), this::show);
             return;
         }
         String name = "Dragon Age saves - "
@@ -151,20 +152,20 @@ final class SavesPage {
     private void chooseOne() {
         List<File> saves = saves();
         if (saves.isEmpty()) {
-            message("There are no saves yet.", this::show);
+            message(Tr.t("There are no saves yet."), this::show);
             return;
         }
         String[] labels = new String[saves.size()];
         for (int i = 0; i < labels.length; i++) {
             labels[i] = label(saves.get(i));
         }
-        builder().setTitle("Export which save?")
+        builder().setTitle(Tr.t("Export which save?"))
                 .setItems(labels, (d, which) -> {
                     File save = saves.get(which);
                     String name = "Dragon Age save - " + safe(label(save)) + ".zip";
                     export(List.of(save), name);
                 })
-                .setNegativeButton("Back", (d, w) -> show())
+                .setNegativeButton(Tr.t("Back"), (d, w) -> show())
                 .setOnCancelListener(d -> show())
                 .show();
     }
@@ -174,15 +175,14 @@ final class SavesPage {
     }
 
     private void export(List<File> saves, String name) {
-        AlertDialog working = builder().setMessage("Exporting...").setCancelable(false).show();
+        AlertDialog working = builder().setMessage(Tr.t("Exporting...")).setCancelable(false).show();
         new Thread(() -> {
             boolean ok = write(saves, name);
             ui.post(() -> {
                 working.dismiss();
-                message(ok ? "Saved to Downloads/Dragon Age II:\n\n" + name
-                                + "\n\n" + (saves.size() == 1 ? "1 save." : saves.size() + " saves.")
-                                + " Import it on another device with this page."
-                        : "The export could not be written (is the storage full?).", this::show);
+                message(ok ? Tr.f("Saved to Downloads/Dragon Age II:\n\n{0}\n\nSaves: {1}. Import it"
+                                + " on another device with this page.", name, saves.size())
+                        : Tr.t("The export could not be written (is the storage full?)."), this::show);
             });
         }, "saves-export").start();
     }
@@ -262,7 +262,7 @@ final class SavesPage {
         try {
             activity.startActivityForResult(intent, REQUEST_SAVE_ZIP);
         } catch (Exception e) {
-            message("This device has no file picker.", this::show);
+            message(Tr.t("This device has no file picker."), this::show);
         }
     }
 
@@ -280,7 +280,7 @@ final class SavesPage {
             show();
             return;
         }
-        AlertDialog working = builder().setMessage("Reading the saves...").setCancelable(false).show();
+        AlertDialog working = builder().setMessage(Tr.t("Reading the saves...")).setCancelable(false).show();
         new Thread(() -> {
             File work = new File(filesDir, ".importing");
             deleteTree(work);
@@ -301,10 +301,10 @@ final class SavesPage {
                     message("Not imported: " + failure, this::show);
                 } else if (found.isEmpty()) {
                     deleteTree(work);
-                    message("No " + (GameData.isDragonAge2App(activity) ? "Dragon Age II"
+                    message(Tr.t("No " + (GameData.isDragonAge2App(activity) ? "Dragon Age II"
                             : "Dragon Age: Origins") + " save for the Xbox 360 was found in it. (A"
                             + " save's folder holds Saves/savegame.das; PC saves cannot be"
-                            + " used.)", this::show);
+                            + " used.)"), this::show);
                 } else {
                     importNext(found, 0, 0, work);
                 }
@@ -359,7 +359,7 @@ final class SavesPage {
             f.display = display.isFile() ? display : null;
             File met = new File(dir, "Saves/savegame.met");
             f.label = met.isFile() ? SaveRestore.label(met, das.lastModified())
-                    : (f.name != null ? f.name : "A save");
+                    : (f.name != null ? f.name : Tr.t("A save"));
             found.add(f);
             return;
         }
@@ -388,9 +388,9 @@ final class SavesPage {
     private void importNext(List<Found> found, int index, int imported, File work) {
         if (index >= found.size()) {
             deleteTree(work);
-            message(imported == 0 ? "Nothing was imported."
-                    : (imported == 1 ? "1 save imported. It is" : imported + " saves imported."
-                            + " They are") + " in the game's Load Game list.", this::show);
+            message(imported == 0 ? Tr.t("Nothing was imported.")
+                    : Tr.f("Saves imported: {0}. They are in the game's Load Game list.", imported),
+                    this::show);
             return;
         }
         Found f = found.get(index);
@@ -401,17 +401,17 @@ final class SavesPage {
             importNext(found, index + 1, imported + (ok ? 1 : 0), work);
             return;
         }
-        builder().setTitle("Already on this device")
-                .setMessage(f.label + "\n\nwould take the place of\n\n" + label(existing))
-                .setPositiveButton("Keep both", (d, w) -> {
+        builder().setTitle(Tr.t("Already on this device"))
+                .setMessage(Tr.f("{0}\n\nwould take the place of\n\n{1}", f.label, label(existing)))
+                .setPositiveButton(Tr.t("Keep both"), (d, w) -> {
                     boolean ok = put(f, freeSlot(name), false);
                     importNext(found, index + 1, imported + (ok ? 1 : 0), work);
                 })
-                .setNeutralButton("Replace", (d, w) -> {
+                .setNeutralButton(Tr.t("Replace"), (d, w) -> {
                     boolean ok = put(f, name, true);
                     importNext(found, index + 1, imported + (ok ? 1 : 0), work);
                 })
-                .setNegativeButton("Skip", (d, w) -> importNext(found, index + 1, imported, work))
+                .setNegativeButton(Tr.t("Skip"), (d, w) -> importNext(found, index + 1, imported, work))
                 .setCancelable(false)
                 .show();
     }
@@ -526,7 +526,7 @@ final class SavesPage {
 
     private void message(String text, Runnable then) {
         builder().setMessage(text)
-                .setPositiveButton("OK", (d, w) -> then.run())
+                .setPositiveButton(Tr.t("OK"), (d, w) -> then.run())
                 .setOnCancelListener(d -> then.run())
                 .show();
     }

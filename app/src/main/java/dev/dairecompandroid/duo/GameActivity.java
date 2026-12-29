@@ -608,14 +608,14 @@ public final class GameActivity extends Activity {
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Quit Dragon Age II?")
-                .setMessage("Progress since the last save will be lost.")
-                .setPositiveButton("Quit", (dialog, which) -> {
+                .setTitle(Tr.t("Quit Dragon Age II?"))
+                .setMessage(Tr.t("Progress since the last save will be lost."))
+                .setPositiveButton(Tr.t("Quit"), (dialog, which) -> {
                     NativeBridge.requestQuit("the player quit (Back)");
                     endProcess();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .setNeutralButton("Settings", (dialog, which) -> openOptions())
+                .setNeutralButton(Tr.t("Settings"), (dialog, which) -> openOptions())
                 .setOnDismissListener(dialog -> goFullscreen())
                 .show();
     }
@@ -909,10 +909,10 @@ public final class GameActivity extends Activity {
             long total = progress.length > 2 ? progress[2] : 0;
             int percent = total > 0 ? (int) (done * 100 / total) : 0;
             state.imageValue = extractState == 1 ? "Reading…" : "Extracting " + percent + "%";
-            state.imageDetail = note + String.format(java.util.Locale.ROOT,
-                    "Extracting the disc image into the app's storage: %.1f of %.1f GB."
-                            + " The game can launch when it is done.",
-                    done / 1e9, total / 1e9);
+            state.imageDetail = note + Tr.f("Extracting the disc image into the app's storage:"
+                            + " {0} of {1} GB. The game can launch when it is done.",
+                    String.format(java.util.Locale.ROOT, "%.1f", done / 1e9),
+                    String.format(java.util.Locale.ROOT, "%.1f", total / 1e9));
         } else if (extracted) {
             state.imageValue = "Extracted";
             state.imageDetail = note + "The game's files are extracted from the disc image"
@@ -920,8 +920,8 @@ public final class GameActivity extends Activity {
                     + " already whole are kept.";
         } else if (extractState == 4) {
             state.imageValue = "Not finished";
-            state.imageDetail = note + "The extraction stopped before the end. Choose the"
-                    + " disc image again to carry on where it stopped.";
+            state.imageDetail = note + Tr.t("The extraction stopped before the end. Choose the"
+                    + " disc image again to carry on where it stopped.");
         } else {
             state.imageValue = "Choose…";
             state.imageDetail = GameData.isDragonAge2App(this)
@@ -1080,9 +1080,10 @@ public final class GameActivity extends Activity {
                 long done = dlc != null && dlc.length > 1 ? dlc[0] : 0;
                 long total = dlc != null && dlc.length > 1 ? dlc[1] : 0;
                 state.ultimateValue = "Installing " + (total > 0 ? done * 100 / total : 0) + "%";
-                state.ultimateDetail = String.format(java.util.Locale.ROOT,
-                        "Installing Dragon Age II's downloadable content: %.2f of %.2f GB.",
-                        done / 1e9, total / 1e9);
+                state.ultimateDetail = Tr.f("Installing Dragon Age II's downloadable content:"
+                                + " {0} of {1} GB.",
+                        String.format(java.util.Locale.ROOT, "%.2f", done / 1e9),
+                        String.format(java.util.Locale.ROOT, "%.2f", total / 1e9));
             } else {
                 state.ultimateValue = packs > 0 ? packs + " installed" : "Choose…";
                 state.ultimateDetail = note + (packs > 0 ? "Installed. " : "") + "Optional:"
@@ -1112,14 +1113,15 @@ public final class GameActivity extends Activity {
                     long done = making != null && codeRunning ? Long.parseLong(making[1]) : 0;
                     long total = making != null && codeRunning ? Long.parseLong(making[2]) : 1;
                     state.buildValue = "building " + (total > 0 ? done * 100 / total : 0) + "%";
-                    state.buildDetail = "Making Dragon Age II's code from your disc, for this"
-                            + " device - once, 10 to 30 minutes (longer on low battery or when hot)"
-                            + (making != null && codeRunning ? ": " + making[3].trim() : "")
-                            + ". You can put the app away meanwhile; keep the device charging.";
+                    state.buildDetail = Tr.t("Making Dragon Age II's code from your disc, for this"
+                            + " device - once, 10 to 30 minutes (longer on low battery or when hot)."
+                            + " You can put the app away meanwhile; keep the device charging.")
+                            + (making != null && codeRunning ? "\n" + Tr.t(making[3].trim()) : "");
                 } else if (codeFailed) {
                     state.buildValue = "failed";
-                    state.buildDetail = (making != null ? making[3].trim()
-                            : "The game's code could not be made.") + " Choose Build to try again.";
+                    state.buildDetail = (making != null ? Tr.t(making[3].trim())
+                            : Tr.t("The game's code could not be made.")) + " "
+                            + Tr.t("Choose Build to try again.");
                 } else if (!extracted || filesBusy) {
                     state.buildValue = "not yet";
                     state.buildDetail = "Makes Dragon Age II's code from your disc, once."
@@ -1355,7 +1357,7 @@ public final class GameActivity extends Activity {
         if (exit.startsWith("error:")) {
             ending = true;
             new android.app.AlertDialog.Builder(this)
-                    .setTitle("Dragon Age II has to close")
+                    .setTitle(Tr.t("Dragon Age II has to close"))
                     .setMessage(exit.substring("error:".length()))
                     .setCancelable(false)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> endProcess())
@@ -1393,8 +1395,8 @@ public final class GameActivity extends Activity {
             handler.post(() -> {
                 exporting = false;
                 android.widget.Toast.makeText(GameActivity.this, name != null
-                        ? "Logs saved to Downloads/Dragon Age II/" + name
-                        : "The logs could not be saved", android.widget.Toast.LENGTH_LONG).show();
+                        ? Tr.t("Logs saved to Downloads/Dragon Age II/") + name
+                        : Tr.t("The logs could not be saved"), android.widget.Toast.LENGTH_LONG).show();
             });
         }, "debug-logs").start();
     }
@@ -1404,7 +1406,7 @@ public final class GameActivity extends Activity {
         optionsPanel.close();
         android.app.AlertDialog working = new android.app.AlertDialog.Builder(this,
                 android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setMessage("Making the bug report: a save first, then the logs...")
+                .setMessage(Tr.t("Making the bug report: a save first, then the logs..."))
                 .setCancelable(false).show();
         Log.i(TAG, "debug mode: exporting a report");
         new Thread(() -> {
@@ -1434,19 +1436,19 @@ public final class GameActivity extends Activity {
             handler.post(() -> {
                 working.dismiss();
                 String text = name != null
-                        ? "The report is in Downloads/Dragon Age II:\n\n" + name
-                                + "\n\nSend it with a description of what happened - from a"
-                                + " file manager or a messenger. The game ends now."
+                        ? Tr.t("The report is in Downloads/Dragon Age II:") + "\n\n" + name
+                                + "\n\n" + Tr.t("Send it with a description of what happened - from a"
+                                + " file manager or a messenger. The game ends now.")
                                 + (saved == 1 ? "" : saved == 0
-                                        ? "\n\n(No fresh save: the game allows none here.)"
-                                        : "\n\n(The fresh save did not finish in time.)")
-                        : "The report could not be written (is the storage full?). The game"
-                                + " ends now.";
+                                        ? "\n\n" + Tr.t("(No fresh save: the game allows none here.)")
+                                        : "\n\n" + Tr.t("(The fresh save did not finish in time.)"))
+                        : Tr.t("The report could not be written (is the storage full?). The game"
+                                + " ends now.");
                 new android.app.AlertDialog.Builder(this,
                         android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setMessage(text)
                         .setCancelable(false)
-                        .setPositiveButton("Quit", (d, w) -> {
+                        .setPositiveButton(Tr.t("Quit"), (d, w) -> {
                             NativeBridge.requestQuit("the player exported a bug report");
                             endProcess();
                         })
@@ -2060,14 +2062,14 @@ public final class GameActivity extends Activity {
         Log.i(TAG, "update: the release notes shown (" + notes.length() + " characters)");
         new android.app.AlertDialog.Builder(this,
                 android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("What's new in " + appUpdate.version())
-                .setMessage(notes.length() > 0 ? notes : "This release has no notes.")
-                .setPositiveButton(installs ? "Download & install" : "Open the release page",
+                .setTitle(Tr.f("What's new in {0}", appUpdate.version()))
+                .setMessage(notes.length() > 0 ? notes : Tr.t("This release has no notes."))
+                .setPositiveButton(Tr.t(installs ? "Download & install" : "Open the release page"),
                         (d, w) -> {
                             Log.i(TAG, "update: chosen after the notes");
                             appUpdate.choose();
                         })
-                .setNegativeButton("Not now", null)
+                .setNegativeButton(Tr.t("Not now"), null)
                 .setOnDismissListener(d -> goFullscreen())
                 .show();
     }
@@ -2157,7 +2159,7 @@ public final class GameActivity extends Activity {
 
         final boolean[] answered = {false};
         keyboardDialog = new android.app.AlertDialog.Builder(this)
-                .setTitle(title.isEmpty() ? "Enter text" : title)
+                .setTitle(title.isEmpty() ? Tr.t("Enter text") : title)
                 .setMessage(description.isEmpty() ? null : description)
                 .setView(padding)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {

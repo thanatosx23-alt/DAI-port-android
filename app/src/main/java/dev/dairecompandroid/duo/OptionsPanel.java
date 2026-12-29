@@ -1144,9 +1144,9 @@ final class OptionsPanel {
                     + " backup); characters and saves deleted, to a recycle bin; and the saves"
                     + " the game wrote over, put back.");
         } else if (selected == photoRow) {
-            text = "Pauses the world and frees the camera, the HUD hidden: the sticks move and"
-                    + " turn it, the triggers lower and raise it, the D-pad zooms and rolls, "
-                    + confirmLabel + " saves a photo to Downloads. L3 and R3 together also open it.";
+            text = Tr.f("Pauses the world and frees the camera, the HUD hidden: the sticks move and"
+                    + " turn it, the triggers lower and raise it, the D-pad zooms and rolls, {0}"
+                    + " saves a photo to Downloads. L3 and R3 together also open it.", confirmLabel);
         } else if (selected == aboutRow) {
             text = Tr.t("The app's version, the plain word that the game is yours and nothing of it"
                     + " ships with the app, and the licences of the code built into it.");
@@ -1164,10 +1164,10 @@ final class OptionsPanel {
                 text = Tr.t("Closes the app.");
             } else {
                 text = quitArmed
-                        ? "Press " + confirmLabel + " or tap again to quit. Progress since the"
-                                + " last save is lost."
-                        : Tr.t("Ends the game.") + (restart ? " The options marked • take effect"
-                                + " when it starts again." : "");
+                        ? Tr.f("Press {0} or tap again to quit. Progress since the"
+                                + " last save is lost.", confirmLabel)
+                        : Tr.t("Ends the game.") + (restart ? Tr.t(" The options marked • take effect"
+                                + " when it starts again.") : "");
             }
         } else {
             int optionIndex = selected - FIRST_OPTION;
