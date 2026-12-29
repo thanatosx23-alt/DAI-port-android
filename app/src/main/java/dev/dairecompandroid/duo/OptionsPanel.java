@@ -1079,7 +1079,7 @@ final class OptionsPanel {
         values[APP_UPDATE_ROW].setText(Tr.t(launch.appUpdateValue));
         values[IMAGE_ROW].setText(Tr.t(launch.imageValue));
         values[UPDATE_ROW].setText(Tr.t(launch.updateValue));
-        values[LOSSLESS_ROW].setText(launch.losslessValue);
+        values[LOSSLESS_ROW].setText(Tr.t(launch.losslessValue));
         values[ULTIMATE_ROW].setText(Tr.t(launch.ultimateValue));
         values[RELEASES_ROW].setText("");
         values[RESTORE_ROW].setText("");
@@ -1120,60 +1120,60 @@ final class OptionsPanel {
 
         String text;
         if (selected == LAUNCH_ROW) {
-            text = launch.launchDetail;
+            text = Tr.t(launch.launchDetail);
         } else if (selected == BUILD_ROW) {
-            text = launch.buildDetail;
+            text = Tr.t(launch.buildDetail);
         } else if (selected == APP_UPDATE_ROW) {
-            text = launch.appUpdateDetail;
+            text = Tr.t(launch.appUpdateDetail);
         } else if (selected == RELEASES_ROW) {
             text = "Every version of the app and what each one changed, on GitHub - opens in"
                     + " your browser.";
         } else if (selected == IMAGE_ROW) {
-            text = launch.imageDetail;
+            text = Tr.t(launch.imageDetail);
         } else if (selected == UPDATE_ROW) {
-            text = launch.updateDetail;
+            text = Tr.t(launch.updateDetail);
         } else if (selected == LOSSLESS_ROW) {
-            text = launch.losslessDetail;
+            text = Tr.t(launch.losslessDetail);
         } else if (selected == ULTIMATE_ROW) {
-            text = launch.ultimateDetail;
+            text = Tr.t(launch.ultimateDetail);
         } else if (selected == MODS_ROW) {
             text = "PC mods: add one from a .zip, .7z, .rar, .dazip or a folder; convert PC"
                     + " ones (add-ins too); on or off, which wins. From the next start.";
         } else if (selected == RESTORE_ROW) {
-            text = "Your saves to a .zip in Downloads, or in from one (another device's, a"
+            text = Tr.t("Your saves to a .zip in Downloads, or in from one (another device's, a"
                     + " backup); characters and saves deleted, to a recycle bin; and the saves"
-                    + " the game wrote over, put back.";
+                    + " the game wrote over, put back.");
         } else if (selected == photoRow) {
             text = "Pauses the world and frees the camera, the HUD hidden: the sticks move and"
                     + " turn it, the triggers lower and raise it, the D-pad zooms and rolls, "
                     + confirmLabel + " saves a photo to Downloads. L3 and R3 together also open it.";
         } else if (selected == aboutRow) {
-            text = "The app's version, the plain word that the game is yours and nothing of it"
-                    + " ships with the app, and the licences of the code built into it.";
+            text = Tr.t("The app's version, the plain word that the game is yours and nothing of it"
+                    + " ships with the app, and the licences of the code built into it.");
         } else if (selected == exportRow && preLaunch) {
-            text = "Debugging Mode: puts one .zip in Downloads with the logs of the last runs"
+            text = Tr.t("Debugging Mode: puts one .zip in Downloads with the logs of the last runs"
                     + " and how they ended - for a game that fails as it starts. In the game"
-                    + " this row also makes a save and a screenshot.";
+                    + " this row also makes a save and a screenshot.");
         } else if (selected == exportRow) {
-            text = "Debugging Mode: makes a fresh save where the game allows one, ends the game"
+            text = Tr.t("Debugging Mode: makes a fresh save where the game allows one, ends the game"
                     + " and puts one .zip in Downloads - this run's log and the last one's, the"
                     + " save loaded and the fresh one, a screenshot, how earlier runs ended -"
-                    + " to send with a bug report.";
+                    + " to send with a bug report.");
         } else if (selected == quitRow) {
             if (preLaunch) {
-                text = "Closes the app.";
+                text = Tr.t("Closes the app.");
             } else {
                 text = quitArmed
                         ? "Press " + confirmLabel + " or tap again to quit. Progress since the"
                                 + " last save is lost."
-                        : "Ends the game." + (restart ? " The options marked • take effect"
+                        : Tr.t("Ends the game.") + (restart ? " The options marked • take effect"
                                 + " when it starts again." : "");
             }
         } else {
             int optionIndex = selected - FIRST_OPTION;
             Options.Option option = options[optionIndex];
             String value = Options.read(dir, option);
-            text = option.details[option.indexOf(value)];
+            text = Tr.t(option.details[option.indexOf(value)]);
             if (option.file.startsWith("vulkan-driver")) {
                 // PLAN 9.23: the driver rows - the next start, and what was last said.
                 if (option.file.equals("vulkan-driver-remove")) {
@@ -1205,9 +1205,9 @@ final class OptionsPanel {
                 text = "Set aside while FSR 3.1 is on: it upscales the game to the panel"
                         + " itself. Screens without a 3D scene, the menus, keep this choice.";
             } else if (pendsRestart(optionIndex, value)) {
-                text += " From the next start.";
+                text += Tr.t(" From the next start.");
             } else if (!option.live && !preLaunch) {
-                text += " Needs a restart of the game (*).";
+                text += Tr.t(" Needs a restart of the game (*).");
             }
         }
         detail.setText(text);
