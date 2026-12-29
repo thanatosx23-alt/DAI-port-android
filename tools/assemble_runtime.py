@@ -487,7 +487,7 @@ EDITS = [
     # (18% of pass ends in Haven) - and the Adreno driver offers no
     # VK_EXT_external_memory_host. DAI_SHARED_HOST_MAPPED=1: the buffer is dense, in a
     # device-local host-visible (cached when offered) type, mapped for good; uploads
-    # are then a CPU copy into it, no command at all. Off unless set (test builds).
+    # are then a CPU copy into it, no command at all. On by default (DAI_SHARED_HOST_MAPPED=0 off).
     (VSM_C, "DAI: a host-mapped shared memory buffer - its state",
      "VulkanSharedMemory::~VulkanSharedMemory() { Shutdown(true); }\n",
      "VulkanSharedMemory::~VulkanSharedMemory() { Shutdown(true); }\n"
@@ -502,8 +502,10 @@ EDITS = [
      "uint64_t dai_direct_upload_bytes = 0;\n"
      "bool DaiSharedHostMappedWanted() {\n"
      "  static const bool wanted = [] {\n"
+     "    // On by default since 2026-12-29 (smoother, cleaner animation and textures\n"
+     "    // on the Fold; same speed). DAI_SHARED_HOST_MAPPED=0 goes back to sparse.\n"
      "    const char* v = std::getenv(\"DAI_SHARED_HOST_MAPPED\");\n"
-     "    return v && std::atoi(v) != 0;\n"
+     "    return !v || std::atoi(v) != 0;\n"
      "  }();\n"
      "  return wanted;\n"
      "}\n"
