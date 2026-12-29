@@ -7,7 +7,7 @@
 //
 // The probe (always): logs once what the phone offers - whether a hint manager exists and
 // its preferred update rate. DAI_PERF_HINTS=1 (test builds): a session over the game's own
-// threads and the GPU command thread, made once the game has run 300 frames (its threads
+// threads and the GPU command thread, made once the game has run 900 frames (its threads
 // are up by then), each frame reported at the swap. DAI_PERF_HINT_TARGET_MS (default 83,
 // ~12 fps: what the phone sustains) is the target; DAI_PERF_HINT_EFFICIENT=1 (default on)
 // asks for power efficiency where the phone supports it (Android 15).
@@ -17,7 +17,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cerrno>
 #include <cstring>
@@ -89,6 +91,39 @@ void CreateSession() {
   }
   const size_t found = tids.size();
   const size_t running = alive.size();
+  // The busiest first (CPU time so far, /proc/self/task/N/stat utime + stime): the
+  // game's main thread and its job workers, which the session is for.
+  std::vector<std::pair<long long, int32_t>> by_time;
+  for (int32_t t : alive) {
+    long long ticks = 0;
+    if (FILE* f = std::fopen(("/proc/self/task/" + std::to_string(t) + "/stat").c_str(), "r")) {
+      char buffer[1024];
+      const size_t n = std::fread(buffer, 1, sizeof(buffer) - 1, f);
+      std::fclose(f);
+      buffer[n] = 0;
+      // Fields after the ")" that closes the name: state is the 3rd field overall,
+      // utime the 14th and stime the 15th.
+      const char* p = std::strrchr(buffer, ')');
+      if (p) {
+        long long utime = 0, stime = 0;
+        if (std::sscanf(p + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lld %lld",
+                        &utime, &stime) == 2) {
+          ticks = utime + stime;
+        }
+      }
+    }
+    by_time.emplace_back(ticks, t);
+  }
+  std::sort(by_time.begin(), by_time.end(),
+            [](const std::pair<long long, int32_t>& a, const std::pair<long long, int32_t>& b) {
+              return a.first > b.first;
+            });
+  alive.clear();
+  for (const auto& entry : by_time) {
+    if (alive.size() < 8) {
+      alive.push_back(entry.second);
+    }
+  }
   tids.swap(alive);
   while (!tids.empty()) {
     errno = 0;
@@ -102,7 +137,7 @@ void CreateSession() {
     if (tids.size() == 1) {
       tids.clear();
     } else {
-      tids.erase(tids.begin(), tids.begin() + tids.size() / 2);
+      tids.resize(tids.size() - tids.size() / 2);  // keep the busiest
     }
   }
   if (!g_session) {
@@ -122,8 +157,19 @@ void CreateSession() {
       eff_result = set(g_session, true);
     }
   }
-  XELOGI("perf hints: session over {} threads, target {} ms, power efficiency {}",
-         tids.size(), TargetNanos() / 1000000,
+  std::string names;
+  for (int32_t t : tids) {
+    char name[32] = {};
+    if (FILE* f = std::fopen(("/proc/self/task/" + std::to_string(t) + "/comm").c_str(), "r")) {
+      if (std::fgets(name, sizeof(name), f)) {
+        name[std::strcspn(name, "\n")] = 0;
+      }
+      std::fclose(f);
+    }
+    names += (names.empty() ? "" : ", ") + std::string(name) + "/" + std::to_string(t);
+  }
+  XELOGI("perf hints: session over {} threads ({}), target {} ms, power efficiency {}",
+         tids.size(), names, TargetNanos() / 1000000,
          !efficient ? "not asked" : eff_result == 0 ? "on" : "not offered");
 }
 
@@ -157,7 +203,7 @@ extern "C" void warden_perf_hint_frame() {
   }
   ++g_frames;
   if (!g_session) {
-    if (g_frames >= 300) {
+    if (g_frames >= 900) {
       CreateSession();
     }
     return;
