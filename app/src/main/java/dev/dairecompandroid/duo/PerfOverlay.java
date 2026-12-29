@@ -203,7 +203,9 @@ final class PerfOverlay {
         switch (chosen) {
             case "compact":
                 numbers.setText(pairs("   ", false,
-                        "", PerfStats.rate(stats.gameFps) + " fps",
+                        "", PerfStats.rate(stats.gameFps)
+                                + (stats.generating() ? " / " + PerfStats.rate(stats.screenFps)
+                                        : "") + " fps",
                         "", stats.frameTime(),
                         "1%", stats.low(),
                         "GPU", stats.gpuShort(),
