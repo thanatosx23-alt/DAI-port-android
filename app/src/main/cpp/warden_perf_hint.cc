@@ -19,7 +19,9 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
+#include <string>
 #include <mutex>
 #include <vector>
 
@@ -77,10 +79,35 @@ void CreateSession() {
   if (tids.size() > 16) {
     tids.erase(tids.begin(), tids.end() - 16);
   }
-  g_session = APerformanceHint_createSession(manager, tids.data(), tids.size(), TargetNanos());
+  // Only threads still running (a session over one that ended is refused - the first
+  // test, 2026-12-29: "refused" over 13), then fewer, the newest kept, until one is taken.
+  std::vector<int32_t> alive;
+  for (int32_t t : tids) {
+    if (access(("/proc/self/task/" + std::to_string(t)).c_str(), F_OK) == 0) {
+      alive.push_back(t);
+    }
+  }
+  const size_t found = tids.size();
+  const size_t running = alive.size();
+  tids.swap(alive);
+  while (!tids.empty()) {
+    errno = 0;
+    g_session =
+        APerformanceHint_createSession(manager, tids.data(), tids.size(), TargetNanos());
+    if (g_session) {
+      break;
+    }
+    XELOGE("perf hints: a session over {} threads was refused (errno {})", tids.size(),
+           errno);
+    if (tids.size() == 1) {
+      tids.clear();
+    } else {
+      tids.erase(tids.begin(), tids.begin() + tids.size() / 2);
+    }
+  }
   if (!g_session) {
     g_failed = true;
-    XELOGE("perf hints: the session over {} threads was refused", tids.size());
+    XELOGE("perf hints: no session ({} threads registered, {} running)", found, running);
     return;
   }
   const char* eff = std::getenv("DAI_PERF_HINT_EFFICIENT");
