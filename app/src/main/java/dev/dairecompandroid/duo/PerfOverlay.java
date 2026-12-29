@@ -1,10 +1,15 @@
 package dev.dairecompandroid.duo;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -29,60 +34,115 @@ import java.util.Locale;
 final class PerfOverlay {
 
     private static final long TICK_MS = 500;
+    private static final int ACCENT = 0xFFD0382E;
+    private static final int VALUE = 0xFFEDDCD8;
+    private static final int LABEL = 0xFFB89A94;
 
     private final Context context;
     private final File filesDir;
+    private final FrameLayout root;
     private final LinearLayout box;
     private final TextView numbers;
     private final TextView pipeline;
     private final TextView device;
+    private final TextView system;
+    private final FrameGraph graph;
     private final PerfStats stats = new PerfStats();
     private final Handler ui = new Handler(Looper.getMainLooper());
     /** The second screen's deck is showing: the numbers are its Perf tab's then. */
     private volatile boolean deckShowing;
     private boolean running;
+    /** The layout now laid out (the option's value), or null before the first. */
+    private String layout;
 
     PerfOverlay(Context context, File filesDir, FrameLayout root) {
         this.context = context;
         this.filesDir = filesDir;
+        this.root = root;
         box = new LinearLayout(context);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = dp(5);
-        box.setPadding(pad + dp(4), pad / 2, pad + dp(4), pad / 2);
-        GradientDrawable back = new GradientDrawable();
-        back.setColor(0xB80E0B09);
-        back.setStroke(dp(1), 0xFF8A1E1A);
-        back.setCornerRadius(dp(4));
-        box.setBackground(back);
-        numbers = new TextView(context);
-        numbers.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
-        numbers.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        numbers.setTextColor(0xFFD0382E);
-        numbers.setFontFeatureSettings("tnum");
-        box.addView(numbers);
-        pipeline = new TextView(context);
-        pipeline.setTypeface(Typeface.SERIF);
-        pipeline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
-        pipeline.setTextColor(0xFFEDDCD8);
-        pipeline.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.addView(pipeline);
-        device = new TextView(context);
-        device.setTypeface(Typeface.SERIF);
-        device.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8);
-        device.setGravity(Gravity.CENTER_HORIZONTAL);
-        device.setTextColor(0xFFDCC8C4);
-        device.setFontFeatureSettings("tnum");
-        box.addView(device);
+        numbers = line(10, ACCENT, true);
+        pipeline = line(8.5f, VALUE, false);
+        device = line(8, 0xFFDCC8C4, false);
+        system = line(8, 0xFFDCC8C4, false);
+        graph = new FrameGraph(context);
         box.setVisibility(View.GONE);
         // Never takes touches or focus: the game's surface keeps them.
         box.setFocusable(false);
         box.setClickable(false);
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        params.topMargin = dp(6);
-        root.addView(box, params);
+        root.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private TextView line(float sp, int colour, boolean bold) {
+        TextView text = new TextView(context);
+        text.setTypeface(bold ? Typeface.create(Typeface.SERIF, Typeface.BOLD) : Typeface.SERIF);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        text.setTextColor(colour);
+        text.setGravity(Gravity.CENTER_HORIZONTAL);
+        text.setFontFeatureSettings("tnum");
+        return text;
+    }
+
+    /**
+     * Lays the box out for a layout: "on" the box at the top centre (every number, the
+     * frame-time graph), "compact" one line there, "bar" a strip across the top like
+     * Steam's, "vertical" a column on the left.
+     */
+    private void arrange(String wanted) {
+        layout = wanted;
+        box.removeAllViews();
+        GradientDrawable back = new GradientDrawable();
+        back.setColor(0xB80E0B09);
+        int pad = dp(5);
+        FrameLayout.LayoutParams params;
+        boolean bar = wanted.equals("bar");
+        boolean vertical = wanted.equals("vertical");
+        if (bar) {
+            back.setColor(0xC8000000);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            box.setGravity(Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL);
+            box.setPadding(dp(8), dp(2), dp(8), dp(2));
+            params = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        } else {
+            back.setStroke(dp(1), 0xFF8A1E1A);
+            back.setCornerRadius(dp(4));
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setGravity(vertical ? Gravity.START : Gravity.CENTER_HORIZONTAL);
+            box.setPadding(pad + dp(4), pad / 2, pad + dp(4), pad / 2);
+            params = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, vertical
+                            ? Gravity.START | Gravity.CENTER_VERTICAL
+                            : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            if (vertical) {
+                params.leftMargin = dp(6);
+            } else {
+                params.topMargin = dp(6);
+            }
+        }
+        box.setBackground(back);
+        numbers.setGravity(vertical ? Gravity.START : Gravity.CENTER_HORIZONTAL);
+        numbers.setTextColor(bar || vertical || wanted.equals("compact") ? VALUE : ACCENT);
+        box.addView(numbers);
+        if (wanted.equals("on")) {
+            box.addView(pipeline);
+            box.addView(device);
+            box.addView(system);
+        }
+        if (wanted.equals("on") || vertical || bar) {
+            LinearLayout.LayoutParams size = bar
+                    ? new LinearLayout.LayoutParams(dp(110), dp(14))
+                    : new LinearLayout.LayoutParams(dp(vertical ? 150 : 260), dp(30));
+            if (bar) {
+                size.leftMargin = dp(10);
+            } else {
+                size.topMargin = dp(3);
+            }
+            box.addView(graph, size);
+        }
+        box.setLayoutParams(params);
     }
 
     /** Whether the deck shows on the second screen (it then carries the numbers). */
@@ -111,22 +171,145 @@ final class PerfOverlay {
             if (!running) {
                 return;
             }
-            boolean wanted = "on".equals(Options.read(filesDir, Options.byFile("perf")))
-                    && !deckShowing;
+            String chosen = Options.read(filesDir, Options.byFile("perf"));
+            boolean wanted = !"off".equals(chosen) && !deckShowing;
             if (wanted) {
+                if (!chosen.equals(layout)) {
+                    arrange(chosen);
+                }
                 stats.update(context, NativeBridge.deckFrames());
                 stats.render(DeckSource.parse(NativeBridge.deckRender()));
-                numbers.setText(String.format(Locale.ROOT,
-                        "Native %s fps   ·   Total %s fps   ·   %s   ·   1%% low %s   ·   %s",
-                        PerfStats.rate(stats.gameFps), PerfStats.rate(stats.screenFps),
-                        stats.frameTime(), stats.low(), stats.power()));
-                pipeline.setText(stats.pipeline() + "\n" + stats.sizes());
-                device.setText(stats.device());
+                show(chosen);
+                graph.set(stats.intervals);
             }
             box.setVisibility(wanted ? View.VISIBLE : View.GONE);
             ui.postDelayed(this, TICK_MS);
         }
     };
+
+    private void show(String chosen) {
+        switch (chosen) {
+            case "compact":
+                numbers.setText(pairs("   ", false,
+                        "", PerfStats.rate(stats.gameFps) + " fps",
+                        "", stats.frameTime(),
+                        "1%", stats.low(),
+                        "GPU", stats.gpuShort(),
+                        "CPU", stats.cpuShort(),
+                        "RAM", stats.ramShort(),
+                        "BAT", stats.batteryShort()));
+                break;
+            case "bar":
+                numbers.setText(pairs("  |  ", false,
+                        "FPS", PerfStats.rate(stats.gameFps)
+                                + (stats.generating() ? " / " + PerfStats.rate(stats.screenFps)
+                                        : ""),
+                        "FT", stats.frameTime(),
+                        "1%", stats.low(),
+                        "0.1%", stats.pointOneLow(),
+                        "GPU", stats.gpuShort(),
+                        "CPU", stats.cpuShort(),
+                        "RAM", stats.ramShort(),
+                        "BAT", stats.batteryShort(),
+                        Tr.t("Heat"), Tr.t(stats.heatShort())));
+                break;
+            case "vertical":
+                numbers.setText(pairs("\n", true,
+                        Tr.t("Native"), PerfStats.rate(stats.gameFps) + " fps",
+                        Tr.t("Total"), PerfStats.rate(stats.screenFps) + " fps",
+                        Tr.t("Frame time"), stats.frameTime(),
+                        Tr.t("1% low"), stats.low(),
+                        Tr.t("0.1% low"), stats.pointOneLow(),
+                        "GPU", stats.gpuShort(),
+                        "CPU", stats.cpuShort(),
+                        "RAM", stats.ramShort(),
+                        Tr.t("Battery"), stats.batteryShort(),
+                        Tr.t("Heat"), Tr.t(stats.heatShort())));
+                break;
+            default:
+                numbers.setText(String.format(Locale.ROOT,
+                        "Native %s fps   ·   Total %s fps   ·   %s   ·   1%% low %s"
+                                + "   ·   0.1%% low %s   ·   %s",
+                        PerfStats.rate(stats.gameFps), PerfStats.rate(stats.screenFps),
+                        stats.frameTime(), stats.low(), stats.pointOneLow(), stats.power()));
+                pipeline.setText(stats.pipeline() + "\n" + stats.sizes());
+                device.setText(stats.device());
+                String more = stats.system();
+                system.setText(more);
+                system.setVisibility(more.isEmpty() ? View.GONE : View.VISIBLE);
+                break;
+        }
+    }
+
+    /** Label and value pairs, the labels in the accent colour. */
+    private static CharSequence pairs(String between, boolean padLabels, String... items) {
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        for (int i = 0; i + 1 < items.length; i += 2) {
+            if (out.length() > 0) {
+                out.append(between);
+            }
+            String label = items[i];
+            if (!label.isEmpty()) {
+                int from = out.length();
+                out.append(label);
+                out.setSpan(new ForegroundColorSpan(ACCENT), from, out.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.append(padLabels ? "  " : " ");
+            }
+            out.append(items[i + 1]);
+        }
+        return out;
+    }
+
+    /** The game's last frame times as a line of bars, the 30 fps mark across. */
+    private final class FrameGraph extends View {
+        private final Paint bar = new Paint();
+        private final Paint slow = new Paint();
+        private final Paint mark = new Paint();
+        private long[] intervals = new long[0];
+
+        FrameGraph(Context context) {
+            super(context);
+            bar.setColor(0xFFB89A94);
+            slow.setColor(ACCENT);
+            mark.setColor(0x80EDDCD8);
+            mark.setStrokeWidth(1);
+            setFocusable(false);
+            setClickable(false);
+        }
+
+        void set(long[] intervals) {
+            this.intervals = intervals;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float width = getWidth();
+            float height = getHeight();
+            int shown = Math.min(intervals.length, 120);
+            if (shown == 0) {
+                return;
+            }
+            long[] sorted = java.util.Arrays.copyOfRange(intervals,
+                    intervals.length - shown, intervals.length);
+            java.util.Arrays.sort(sorted);
+            long median = sorted[shown / 2];
+            // Up to 50 ms, or half again the slowest shown, 100 ms at most.
+            float top = Math.max(50e6f, Math.min(100e6f, sorted[shown - 1] * 1.5f));
+            float scale = height / top;
+            float step = width / 120f;
+            float x = width - shown * step;
+            for (int i = intervals.length - shown; i < intervals.length; i++) {
+                float h = Math.max(1, Math.min(height, intervals[i] * scale));
+                canvas.drawRect(x, height - h, x + Math.max(1, step - 1), height,
+                        intervals[i] > median * 3 / 2 ? slow : bar);
+                x += step;
+            }
+            float y = height - 33.33e6f * scale;
+            canvas.drawLine(0, y, width, y, mark);
+        }
+    }
 
     private int dp(float value) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,

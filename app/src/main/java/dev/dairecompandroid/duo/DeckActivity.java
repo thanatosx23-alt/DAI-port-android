@@ -95,7 +95,7 @@ public final class DeckActivity extends Activity {
             final long[] frameStats = frames;
             final boolean connected = binder != null && snapshot != null;
             // The "Performance tab/overlay" option, taken at once (the same files dir).
-            final boolean perf = "on".equals(
+            final boolean perf = !"off".equals(
                     Options.read(getFilesDir(), Options.byFile("perf")));
             ui.post(() -> {
                 if (!closing && deck != null) {
