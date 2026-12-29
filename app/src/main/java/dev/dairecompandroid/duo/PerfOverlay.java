@@ -203,6 +203,7 @@ final class PerfOverlay {
                 stats.render(DeckSource.parse(NativeBridge.deckRender()));
                 show(chosen);
                 graph.set(stats.intervals);
+                logNumbers();
             }
             box.setVisibility(wanted ? View.VISIBLE : View.GONE);
             ui.postDelayed(this, TICK_MS);
@@ -262,6 +263,31 @@ final class PerfOverlay {
                 system.setText(more);
                 system.setVisibility(more.isEmpty() ? View.GONE : View.VISIBLE);
                 break;
+        }
+    }
+
+    private long lastLogged;
+
+    /**
+     * Every 10 s while the overlay shows, its numbers into the run's log, so that a report
+     * made after a spike shows the run-up to it.
+     */
+    private void logNumbers() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastLogged < 10_000) {
+            return;
+        }
+        lastLogged = now;
+        try {
+            NativeBridge.logNote(String.format(Locale.ROOT,
+                    "perf overlay: game %s fps, screen %s, %s, 1%% low %s, 0.1%% low %s"
+                            + " | GPU %s | CPU %s | RAM %s | battery %s | heat %s",
+                    PerfStats.rate(stats.gameFps), PerfStats.rate(stats.screenFps),
+                    stats.frameTime(), stats.low(), stats.pointOneLow(), stats.gpuShort(),
+                    stats.cpuShort(), stats.ramShort(), stats.batteryShort(),
+                    stats.heatShort()));
+        } catch (UnsatisfiedLinkError e) {
+            lastLogged = Long.MAX_VALUE / 2;
         }
     }
 
