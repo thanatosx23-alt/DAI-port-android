@@ -136,12 +136,22 @@ final class PerfOverlay {
             numbers.setMaxLines(Integer.MAX_VALUE);
             numbers.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
             numbers.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-            box.addView(numbers);
+            // Its own size again: added bare, it kept the bar's zero width and weight, and
+            // after the bar the line stood one letter wide down the middle (Gavin, 12-29).
+            box.addView(numbers, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         if (wanted.equals("on")) {
-            box.addView(pipeline);
-            box.addView(device);
-            box.addView(system);
+            box.addView(pipeline, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            box.addView(device, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            box.addView(system, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         if (wanted.equals("on") || vertical || bar) {
             LinearLayout.LayoutParams size = bar
