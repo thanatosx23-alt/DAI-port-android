@@ -125,7 +125,19 @@ final class PerfOverlay {
         box.setBackground(back);
         numbers.setGravity(vertical ? Gravity.START : Gravity.CENTER_HORIZONTAL);
         numbers.setTextColor(bar || vertical || wanted.equals("compact") ? VALUE : ACCENT);
-        box.addView(numbers);
+        if (bar) {
+            // The strip never runs off the screen's edges: the text shrinks to fit.
+            numbers.setMaxLines(1);
+            numbers.setAutoSizeTextTypeUniformWithConfiguration(5, 10, 1,
+                    TypedValue.COMPLEX_UNIT_SP);
+            box.addView(numbers, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        } else {
+            numbers.setMaxLines(Integer.MAX_VALUE);
+            numbers.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            numbers.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            box.addView(numbers);
+        }
         if (wanted.equals("on")) {
             box.addView(pipeline);
             box.addView(device);
