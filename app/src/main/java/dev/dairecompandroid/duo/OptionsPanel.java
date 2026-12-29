@@ -1028,6 +1028,24 @@ final class OptionsPanel {
 
     private void render() {
         takeLabels();
+        // The panel's own words in the Language row's language (Tr).
+        Tr.load(dir);
+        for (int t = 0; t < tabViews.length; t++) {
+            tabViews[t].setText(Tr.t(Options.TAB_NAMES[t]));
+        }
+        if (!preLaunch) {
+            title.setText(Tr.t("Options"));
+        }
+        resume.setText(Tr.t("Resume  ✕"));
+        names[LAUNCH_ROW].setText(Tr.t("Launch Dragon Age II"));
+        names[RELEASES_ROW].setText(Tr.t("See releases on GitHub"));
+        names[BUILD_ROW].setText(Tr.t("Build"));
+        names[IMAGE_ROW].setText(Tr.t("Disc image (.iso)"));
+        if (GameData.isDragonAge2App(context)) {
+            names[ULTIMATE_ROW].setText(Tr.t("Downloadable content (Xbox 360 packages)"));
+            names[UPDATE_ROW].setText(Tr.t("Title update 3 (recommended)"));
+        }
+        names[RESTORE_ROW].setText(Tr.t("Saves - export, import, delete, restore"));
         boolean restart = false;
         for (int i = 0; i < options.length; i++) {
             int row = FIRST_OPTION + i;
@@ -1037,31 +1055,32 @@ final class OptionsPanel {
             restart |= nextStart;
             // The owner (2026-11-02): an option the game takes only as it starts is marked
             // with an asterisk, the hints below saying what it means.
+            String optionTitle = Tr.t(option.title);
             names[row].setText(option.section
-                    ? option.title + ("open".equals(value) ? "  ▾" : "  ▸")
-                    : option.live ? option.title : option.title + " *");
+                    ? optionTitle + ("open".equals(value) ? "  ▾" : "  ▸")
+                    : option.live ? optionTitle : optionTitle + " *");
             // A section's rows indented under it, and shown only while it is open.
             names[row].setPadding(option.group != null ? dp(18) : 0, 0, 0, 0);
-            String label = option.labels[option.indexOf(value)] + (nextStart ? " •" : "");
+            String label = Tr.t(option.labels[option.indexOf(value)]) + (nextStart ? " •" : "");
             values[row].setText(row == selected && !setAside(i) && !option.action
                     ? "‹  " + label + "  ›" : label);
         }
-        names[quitRow].setText(preLaunch ? "Close" : "Quit the game");
+        names[quitRow].setText(Tr.t(preLaunch ? "Close" : "Quit the game"));
         values[quitRow].setText("");
-        names[photoRow].setText("Photo mode");
+        names[photoRow].setText(Tr.t("Photo mode"));
         values[photoRow].setText("");
-        names[exportRow].setText(preLaunch ? "Export logs" : "Exit and export save/logs");
+        names[exportRow].setText(Tr.t(preLaunch ? "Export logs" : "Exit and export save/logs"));
         values[exportRow].setText("");
-        names[aboutRow].setText("About and licences");
+        names[aboutRow].setText(Tr.t("About and licences"));
         values[aboutRow].setText("");
-        values[LAUNCH_ROW].setText(launch.ready ? "" : launch.launchValue);
-        values[BUILD_ROW].setText(launch.buildValue);
+        values[LAUNCH_ROW].setText(Tr.t(launch.ready ? "" : launch.launchValue));
+        values[BUILD_ROW].setText(Tr.t(launch.buildValue));
         names[APP_UPDATE_ROW].setText(launch.appUpdateName);
-        values[APP_UPDATE_ROW].setText(launch.appUpdateValue);
-        values[IMAGE_ROW].setText(launch.imageValue);
-        values[UPDATE_ROW].setText(launch.updateValue);
+        values[APP_UPDATE_ROW].setText(Tr.t(launch.appUpdateValue));
+        values[IMAGE_ROW].setText(Tr.t(launch.imageValue));
+        values[UPDATE_ROW].setText(Tr.t(launch.updateValue));
         values[LOSSLESS_ROW].setText(launch.losslessValue);
-        values[ULTIMATE_ROW].setText(launch.ultimateValue);
+        values[ULTIMATE_ROW].setText(Tr.t(launch.ultimateValue));
         values[RELEASES_ROW].setText("");
         values[RESTORE_ROW].setText("");
         values[MODS_ROW].setText("");
@@ -1086,17 +1105,17 @@ final class OptionsPanel {
         }
         resume.setVisibility(preLaunch ? View.GONE : View.VISIBLE);
         if (preLaunch) {
-            status.setText(launch.status);
-            hints.setText("LB RB tab    ↑↓ choose    ←→ change    " + confirmLabel
-                    + " select    Start launch"
-                    + "\nBy touch: tap a row to choose it, then the left or right of its value"
-                    + "\n" + RESTART_NOTE);
+            status.setText(Tr.t(launch.status));
+            hints.setText(Tr.t("LB RB tab    ↑↓ choose    ←→ change    ") + confirmLabel
+                    + Tr.t(" select    Start launch")
+                    + "\n" + Tr.t("By touch: tap a row to choose it, then the left or right of its value")
+                    + "\n" + Tr.t(RESTART_NOTE));
         } else {
-            status.setText("The game is paused");
-            hints.setText("LB RB tab    ↑↓ choose    ←→ change    " + confirmLabel
-                    + " change    " + backLabel + " close"
-                    + "\nBy touch: tap a row to choose it, then the left or right of its value"
-                    + "\n" + RESTART_NOTE);
+            status.setText(Tr.t("The game is paused"));
+            hints.setText(Tr.t("LB RB tab    ↑↓ choose    ←→ change    ") + confirmLabel
+                    + Tr.t(" change    ") + backLabel + Tr.t(" close")
+                    + "\n" + Tr.t("By touch: tap a row to choose it, then the left or right of its value")
+                    + "\n" + Tr.t(RESTART_NOTE));
         }
 
         String text;
