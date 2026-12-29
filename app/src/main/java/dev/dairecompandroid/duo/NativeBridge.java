@@ -212,6 +212,9 @@ final class NativeBridge {
     /** {now ns, the game's swaps so far, presents so far, its last frame intervals ns...}. */
     static native long[] deckFrames();
 
+    /** A line into the run's log (the one Debugging Mode keeps). */
+    static native void logNote(String line);
+
     /**
      * PLAN 8.8: a tap on the deck's quickbar - quick slot 0-5 pressed as its own button
      * press (3-5 with RT). Returns "" when queued, else why not (the game not exploring or

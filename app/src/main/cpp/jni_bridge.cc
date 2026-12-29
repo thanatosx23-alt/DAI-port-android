@@ -285,6 +285,18 @@ void DeckWatch(JNIEnv* env, jclass, jstring patterns) {
 
 // {now ns, the game's swaps so far, presents so far, then the game's last frame
 // intervals in ns, oldest first}.
+// A line from the Java side into the run's log (the performance overlay's numbers).
+void LogNote(JNIEnv* env, jclass, jstring line) {
+  if (!line) {
+    return;
+  }
+  const char* text = env->GetStringUTFChars(line, nullptr);
+  if (text) {
+    XELOGI("{}", text);
+    env->ReleaseStringUTFChars(line, text);
+  }
+}
+
 jlongArray DeckFrames(JNIEnv* env, jclass) {
   const warden::deck::FrameStats stats = warden::deck::Frames();
   std::vector<jlong> values = {jlong(stats.now_nanos), jlong(stats.guest_swaps),
@@ -530,6 +542,7 @@ const JNINativeMethod kMethods[] = {
     {"loadTitle", "(Ljava/lang/String;)V", reinterpret_cast<void*>(LoadTitle)},
     {"deckSnapshot", "()Ljava/lang/String;", reinterpret_cast<void*>(DeckSnapshot)},
     {"deckFrames", "()[J", reinterpret_cast<void*>(DeckFrames)},
+    {"logNote", "(Ljava/lang/String;)V", reinterpret_cast<void*>(LogNote)},
     {"deckQuickslot", "(I)Ljava/lang/String;", reinterpret_cast<void*>(DeckQuickslot)},
     {"deckWatch", "(Ljava/lang/String;)V", reinterpret_cast<void*>(DeckWatch)},
     {"deckItem", "(III)Ljava/lang/String;", reinterpret_cast<void*>(DeckItem)},
