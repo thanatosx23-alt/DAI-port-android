@@ -156,8 +156,15 @@ extern "C" uint64_t warden_fence_watch_completed(void* handle, int* lost_out) {
 extern "C" int warden_fence_watch_await(void* handle, uint64_t submission) {
   auto* watch = static_cast<FenceWatch*>(handle);
   if (FenceSpin()) {
-    // Up to ~100 ms of spinning, then the sleeping wait below.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    // Up to ~100 ms of spinning, then the sleeping wait below. DAI_FENCE_SPIN_US=N
+    // (Inquisition speed 2026-12-29: the phone is heat-bound, and a spinning core is
+    // heat for nothing) spins N microseconds at most instead.
+    static const long spin_us = [] {
+      const char* v = std::getenv("DAI_FENCE_SPIN_US");
+      const long n = v ? std::strtol(v, nullptr, 10) : 100000;
+      return n > 0 ? n : 0;
+    }();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(spin_us);
     uint32_t spins = 0;
     while (watch->completed.load(std::memory_order_acquire) < submission &&
            !watch->lost.load(std::memory_order_acquire)) {
