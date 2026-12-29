@@ -64,6 +64,13 @@ void PaceFrame() {
   // Inquisition (Phase 3) has no swap interrupt hook (tu6_sub_82D9E0F8 is Origins'), so at
   // 30 and 60 nothing else holds it to the rate: it presented loading screens at ~500 fps,
   // and its prologue's Fade-to-cell step is known to break when the frame rate is off.
+  // Dragon Age II holds itself to 30 with its own presentation interval (two vblanks), so
+  // at 30 it is not held here too: the two clocks beat, and a frame released by this one
+  // just after the title's vblank pair waited for the next pair - 15 fps (Gavin, 12-29).
+  if (rate == 30.0 && game::IsDragonAge2()) {
+    t_next_frame = {};
+    return;
+  }
   if ((rate == 30.0 || rate == 60.0) && !game::IsInquisition() && !game::IsDragonAge2()) {
     t_next_frame = {};
     return;
