@@ -504,14 +504,22 @@ final class Options {
         // shows, else as an overlay on the main screen; off hides both. Taken at once
         // (GameActivity's overlay and the deck read it twice a second).
         new Option("perf", "Performance tab/overlay", "off", true,
-                new String[] {"off", "on"},
-                new String[] {"Off", "On"},
+                new String[] {"off", "on", "compact", "bar", "vertical"},
+                new String[] {"Off", "Box", "Compact line", "Bar (Steam style)", "Vertical"},
                 new String[] {
                     "No performance numbers: the second screen's Perf tab is hidden.",
-                    "The game's and the screen's frames a second, frame time, 1% low, power,"
-                            + " frame generation, upscaling and resolutions - on the second"
-                            + " screen's Perf tab when it shows, otherwise at the top of the"
+                    "The game's and the screen's frames a second, frame time, 1% and 0.1% low,"
+                            + " power, frame generation, upscaling, resolutions, CPU, GPU, RAM,"
+                            + " temperatures and a frame-time graph - on the second screen's"
+                            + " Perf tab when it shows, otherwise in a box at the top of the"
                             + " main screen.",
+                    "One short line at the top of the main screen: fps, frame time, 1% low,"
+                            + " GPU, CPU, RAM and battery.",
+                    "A thin strip across the top of the main screen, like Steam's: fps,"
+                            + " frame time, 1% and 0.1% low, GPU, CPU, RAM, battery, heat and"
+                            + " a small frame-time graph.",
+                    "A column on the left of the main screen, one number a row, with a"
+                            + " frame-time graph under it.",
                 }),
         // PLAN 11.1: Debugging Mode (DebugReport, warden_debug_mode.cc) - the next run's
         // whole log to a file, the save it loads kept, and in the game a row that exports
