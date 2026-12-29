@@ -2,7 +2,9 @@
 
 DA2 Mobile runs the Xbox 360 *Dragon Age II* on an Android phone. The app contains no
 game files and no game code: you bring your own disc, and the app makes the game's code
-from it on the phone. Status: **alpha**, tested on a Galaxy Z Fold5 (Snapdragon 8 Gen 2).
+from it on the phone. Status: **alpha**, reported working on a Galaxy Z Fold5 (Snapdragon 8 Gen 2), a Xiaomi
+with a Snapdragon 8 Elite Gen 5 and a Realme Neo 8 (Snapdragon 8 Gen 5). It needs a recent
+Snapdragon (Adreno GPU); MediaTek, Tensor and other chips are untested and unlikely to run it well.
 
 ## The game version you need
 
