@@ -119,8 +119,12 @@ void CreateSession() {
               return a.first > b.first;
             });
   alive.clear();
+  // DAI_PERF_HINT_THREADS (default 8): how many of the busiest go in the session.
+  const char* nv = std::getenv("DAI_PERF_HINT_THREADS");
+  const long nl = nv ? std::strtol(nv, nullptr, 10) : 8;
+  const size_t wanted = size_t(nl > 0 && nl <= 64 ? nl : 8);
   for (const auto& entry : by_time) {
-    if (alive.size() < 8) {
+    if (alive.size() < wanted) {
       alive.push_back(entry.second);
     }
   }

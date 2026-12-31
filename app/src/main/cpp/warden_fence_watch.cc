@@ -22,6 +22,7 @@
 // (for comparing).
 
 #include <pthread.h>
+#include <sched.h>
 #include <vulkan/vulkan.h>
 
 #include <atomic>
@@ -36,6 +37,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "warden_affinity.h"
 #include "xenia/base/logging.h"
@@ -75,8 +77,18 @@ void Run(FenceWatch* watch) {
     watch->work.wait(lock, [watch] { return watch->stop || !watch->pending.empty(); });
     if (!pinned && FenceSpin()) {
       pinned = true;
-      warden::Affinity::Get().PinCurrentThreadToPerformance();
-      XELOGI("GPU fences: waiters spin, the fence thread on the performance cores");
+      // The performance cores without the prime one, which the game's main thread
+      // needs; prime plus performance only if the topology wasn't detected that way.
+      const std::vector<int>& cores = warden::Affinity::Get().PerformanceCores();
+      cpu_set_t set;
+      CPU_ZERO(&set);
+      for (int core : cores) {
+        CPU_SET(core, &set);
+      }
+      if (cores.empty() || sched_setaffinity(0, sizeof(set), &set) != 0) {
+        warden::Affinity::Get().PinCurrentThreadToPerformance();
+      }
+      XELOGI("GPU fences: waiters spin, the fence thread on the performance cores (not prime)");
     }
     if (watch->pending.empty()) {
       return;  // Stopping, and every fence pushed has been waited for.
