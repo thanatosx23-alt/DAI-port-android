@@ -23,10 +23,11 @@ about 10 once it heats up.
 
 | Idea | Setting | Result | Status |
 |---|---|---|---|
+| Split test: fence spin capped at 5 ms + fence thread off prime, hints at the normal 83 ms over 8 threads, texture preload | `DAI_FENCE_SPIN_US=5000`, `DAI_PERF_HINTS=1` | Awaiting a run. The combined test felt smoother and more responsive despite fewer fps, so this checks whether the fence part keeps that while the normal hints restore the fps | Testing |
 | Combined "tuner" test: hints aimed at 105 ms over the 3 busiest threads, fence spin capped at 5 ms, fence thread off the prime core, texture preload | `DAI_PERF_HINT_TARGET_MS=105`, `DAI_PERF_HINT_THREADS=3`, `DAI_FENCE_SPIN_US=5000` | Slower: 12 fps briefly, then 6 to 8 fps for most of the run. The CPU sat at ~1.6 GHz even at only 64 to 69 °C (heat "moderate"). The session picked the wrong 3 threads (not the main thread at 94% nor the GPU thread), and a 105 ms target tells Android it can slow the CPU down. | Dead end: keep 83 ms, 8 threads, 100 ms fence spin |
 | Android performance hints (ADPF session over the 8 busiest threads, power-efficient) | `DAI_PERF_HINTS=1`, `DAI_PERF_HINT_TARGET_MS` (83) | v2: CPU peaked at 3.36 GHz, then ~12 fps at 1.84 GHz, heat "none" for ~2 min; throttled after a few minutes. v3 (busiest 8 threads) awaiting a 10-minute uncooled run | Testing, default off |
 | Eco shading (variable-rate shading) | Options > Eco shading | Not yet tested on DAI | To test |
-| Texture preload (texture uploads recorded ahead, at submission start) | `DAI_TEXTURE_PRELOAD=1` | Clean; same frame time when standing still (~99 ms at ~1,735 draws); looks sharper; the tester prefers it | Default off, candidate to turn on |
+| Texture preload (texture uploads recorded ahead, at submission start) | `DAI_TEXTURE_PRELOAD=1` | Clean; same frame time when standing still (~99 ms at ~1,735 draws); looks sharper; the tester prefers it | Default ON since fb1c945: no stray trees on any preload build |
 | Shorter fence-wait spin | `DAI_FENCE_SPIN_US=200` | GPU thread busy 85% → 53%, but slower: 6 to 8 fps vs 10 | Dead end, default stays 100000 |
 | Android game category | `android:appCategory="game"` | Recognised as game mode "standard"; no speed change; Samsung Game Booster still doesn't list it | Dropped |
 | Sustained performance mode | Window API | Not supported on this phone | n/a |
