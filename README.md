@@ -11,6 +11,6 @@ da2-mobile-release.apk: DA2 Mobile 0.3.31-alpha (richer performance overlay, its
 SHA-256 825ce6bce244540d281a5ea845bcc7623320f9881f667c27d4bc82bbd0232b57
 Signer SHA-256 cae8373fadf1f82d35faf6352979b37f412b414b6c0b7199a42c77327e2b48da
 
-da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.32-alpha signed release test: performance overlay keeps a steady size. SHA-256 ea34a242abd21c2273f2981edba7e30592358560a0baec30f1738d38b590e827.
+da2-mobile-release-soundtest.apk: DA2 Mobile 0.3.33-alpha signed release test: overlay steady size, CPU/GPU temperature sensors fixed. SHA-256 778359ca75eef0fc1a6687138de70d45d785124ac1d13cb263d40721319b072c.
 SHA-256 28667d09db0811f863591d5396293363051760ced24d635886e5d8ac4984fb75
 dai-android-debug-rexglue-test.apk: main build + small resolves deferred and given last frame's data first (DAI_READBACK_SMALL_DEFER=1, DAI_READBACK_SMALL_PREVIOUS=1).
