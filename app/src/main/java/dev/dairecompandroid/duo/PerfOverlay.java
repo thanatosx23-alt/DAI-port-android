@@ -54,6 +54,11 @@ final class PerfOverlay {
     private boolean running;
     /** The layout now laid out (the option's value), or null before the first. */
     private String layout;
+    // The bar's text size in sp and the box's widest width so far: both only shrink or
+    // grow, so the overlay no longer flickers between sizes as numbers come and go
+    // (Gavin, 12-31: it flashed larger and smaller while a game loaded).
+    private float barSp = 10;
+    private int widest;
 
     PerfOverlay(Context context, File filesDir, FrameLayout root) {
         this.context = context;
@@ -92,6 +97,9 @@ final class PerfOverlay {
      */
     private void arrange(String wanted) {
         layout = wanted;
+        barSp = 10;
+        widest = 0;
+        box.setMinimumWidth(0);
         box.removeAllViews();
         GradientDrawable back = new GradientDrawable();
         back.setColor(0xB80E0B09);
@@ -128,8 +136,8 @@ final class PerfOverlay {
         if (bar) {
             // The strip never runs off the screen's edges: the text shrinks to fit.
             numbers.setMaxLines(1);
-            numbers.setAutoSizeTextTypeUniformWithConfiguration(5, 10, 1,
-                    TypedValue.COMPLEX_UNIT_SP);
+            numbers.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+            numbers.setTextSize(TypedValue.COMPLEX_UNIT_SP, barSp);
             box.addView(numbers, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         } else {
@@ -202,6 +210,7 @@ final class PerfOverlay {
                 stats.update(context, NativeBridge.deckFrames());
                 stats.render(DeckSource.parse(NativeBridge.deckRender()));
                 show(chosen);
+                steady(chosen);
                 graph.set(stats.intervals);
                 logNumbers();
             }
@@ -209,6 +218,35 @@ final class PerfOverlay {
             ui.postDelayed(this, TICK_MS);
         }
     };
+
+    /**
+     * Keeps the size steady: the bar's text shrinks to fit the strip but never grows back,
+     * and the other layouts' box never gets narrower than it has been.
+     */
+    private void steady(String chosen) {
+        if (chosen.equals("bar")) {
+            int room = numbers.getWidth() - numbers.getPaddingLeft() - numbers.getPaddingRight();
+            if (room > 0) {
+                Paint paint = new Paint(numbers.getPaint());
+                float px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10,
+                        context.getResources().getDisplayMetrics());
+                paint.setTextSize(px);
+                float needed = paint.measureText(numbers.getText().toString());
+                float fit = needed > 0 ? 10f * room / needed : 10f;
+                fit = Math.max(5f, Math.min(10f, (float) Math.floor(fit * 2) / 2));
+                if (fit < barSp) {
+                    barSp = fit;
+                    numbers.setTextSize(TypedValue.COMPLEX_UNIT_SP, barSp);
+                }
+            }
+            return;
+        }
+        int now = box.getWidth();
+        if (now > widest) {
+            widest = now;
+            box.setMinimumWidth(widest);
+        }
+    }
 
     private void show(String chosen) {
         switch (chosen) {

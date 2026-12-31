@@ -8485,8 +8485,8 @@ EDITS = [
     # the data a load reads is in place when the submission is recorded, so a texture
     # not used earlier in the submission, over memory no resolve or memexport of the
     # submission wrote, is loaded in a second command stream that runs at the
-    # submission's start, before the draws - no pass broken for it. DAI_TEXTURE_PRELOAD=1
-    # (test builds).
+    # submission's start, before the draws - no pass broken for it. On by default
+    # (12-31: no stray trees on any preload build); DAI_TEXTURE_PRELOAD=0 off.
     (DCB_H, "DAI: texture preload - a command stream swapped with another",
      "  void Reset();\n",
      "  void Reset();\n"
@@ -8599,7 +8599,7 @@ EDITS = [
      "bool VulkanCommandProcessor::DaiPreBegin() {\n"
      "  static const bool wanted = [] {\n"
      "    const char* v = std::getenv(\"DAI_TEXTURE_PRELOAD\");\n"
-     "    return v && std::atoi(v) != 0;\n"
+     "    return !v || std::atoi(v) != 0;\n"
      "  }();\n"
      "  if (!wanted || dai_pre_active_ || !submission_open_ || scratch_buffer_used_ ||\n"
      "      !dai_shared_host_mapping() || !dai_shared_direct_uploads()) {\n"
