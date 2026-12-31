@@ -23,6 +23,7 @@ about 10 once it heats up.
 
 | Idea | Setting | Result | Status |
 |---|---|---|---|
+| Combined "tuner" test: hints aimed at 105 ms over the 3 busiest threads, fence spin capped at 5 ms, fence thread off the prime core, texture preload | `DAI_PERF_HINT_TARGET_MS=105`, `DAI_PERF_HINT_THREADS=3`, `DAI_FENCE_SPIN_US=5000` | Awaiting a 10-minute uncooled Haven run | Testing |
 | Android performance hints (ADPF session over the 8 busiest threads, power-efficient) | `DAI_PERF_HINTS=1`, `DAI_PERF_HINT_TARGET_MS` (83) | v2: CPU peaked at 3.36 GHz, then ~12 fps at 1.84 GHz, heat "none" for ~2 min; throttled after a few minutes. v3 (busiest 8 threads) awaiting a 10-minute uncooled run | Testing, default off |
 | Eco shading (variable-rate shading) | Options > Eco shading | Not yet tested on DAI | To test |
 | Texture preload (texture uploads recorded ahead, at submission start) | `DAI_TEXTURE_PRELOAD=1` | Clean; same frame time when standing still (~99 ms at ~1,735 draws); looks sharper; the tester prefers it | Default off, candidate to turn on |
@@ -45,6 +46,3 @@ about 10 once it heats up.
 
 - Cut the game's own spinning: the main thread polls the job system most of the
   time (~91%), which heats the CPU without doing work.
-- Keep the fence-watch thread off the fastest core used by the main thread.
-- Tune the performance hint target and limit the early 3.36 GHz sprint, which
-  heats the phone before the steady stretch.
