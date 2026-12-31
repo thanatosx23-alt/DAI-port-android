@@ -334,9 +334,12 @@ final class PerfStats {
                     continue;
                 }
                 type = type.toLowerCase(Locale.ROOT);
-                if (type.startsWith("cpu") || type.contains("cpuss")) {
+                // Only the cores' and the GPU's own sensors (cpu-1-0, cpuss-0, gpuss-3):
+                // a looser match took a CPU limit zone on a Realme Neo 8 that always read
+                // 95 °C while its cores were at 52-61 (issue #5).
+                if (type.matches("cpu-\\d+(-\\d+)*|cpuss-\\d+(-\\d+)*")) {
                     cpu.add(zone.getPath() + "/temp");
-                } else if (type.startsWith("gpu") || type.contains("gpuss")) {
+                } else if (type.matches("gpuss-\\d+(-\\d+)*|gpu\\d*(-\\d+)*")) {
                     gpu.add(zone.getPath() + "/temp");
                 }
             }
