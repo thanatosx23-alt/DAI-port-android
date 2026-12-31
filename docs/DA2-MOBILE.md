@@ -51,3 +51,11 @@ Adding the title update after building shows **Build again**: the code is made o
 from the updated game.
 
 The disc image itself isn't needed after step 2; you can delete it.
+
+## Frame rate: 30 is the game's own cap
+
+Dragon Age II on the Xbox 360 runs at 30 fps at most, and so does DA2 Mobile: a steady 30
+(29.9 in the performance overlay) is the game at full speed, not a slowdown. Set **Frame
+rate** to 60 and the game keeps its own 30. With frame generation on, the setting is what the
+screen shows and the game runs at half of it: 60 gives the game's 30 plus a generated frame
+after each, while 30 there means the game itself runs at only 15.
