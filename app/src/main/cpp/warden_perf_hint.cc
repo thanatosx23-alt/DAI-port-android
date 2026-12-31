@@ -13,6 +13,7 @@
 // asks for power efficiency where the phone supports it (Android 15).
 
 #include <android/performance_hint.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -71,23 +72,36 @@ void Probe() {
 
 void CreateSession() {
   APerformanceHintManager* manager = APerformanceHint_getManager();
-  std::vector<int32_t> tids = g_tids;
-  if (!manager || tids.empty()) {
+  if (!manager) {
     g_failed = true;
     return;
   }
-  // The newest threads are the game's busiest (job workers, the main thread); a session
-  // takes a limited number.
-  if (tids.size() > 16) {
-    tids.erase(tids.begin(), tids.end() - 16);
+  // Every running thread of the app is a candidate, not only the ones registered: the
+  // reports of 12-31 showed the session missing the game's main thread (92% busy) and
+  // the GPU command thread, which started before the newest 16 registered or never
+  // registered. The busiest by CPU time below are the ones the session is for.
+  std::vector<int32_t> tids;
+  if (DIR* dir = opendir("/proc/self/task")) {
+    while (dirent* entry = readdir(dir)) {
+      const long t = std::strtol(entry->d_name, nullptr, 10);
+      if (t > 0) {
+        tids.push_back(int32_t(t));
+      }
+    }
+    closedir(dir);
   }
-  // Only threads still running (a session over one that ended is refused - the first
-  // test, 2026-12-29: "refused" over 13), then fewer, the newest kept, until one is taken.
+  if (tids.empty()) {
+    tids = g_tids;
+  }
   std::vector<int32_t> alive;
   for (int32_t t : tids) {
     if (access(("/proc/self/task/" + std::to_string(t)).c_str(), F_OK) == 0) {
       alive.push_back(t);
     }
+  }
+  if (alive.empty()) {
+    g_failed = true;
+    return;
   }
   const size_t found = tids.size();
   const size_t running = alive.size();
