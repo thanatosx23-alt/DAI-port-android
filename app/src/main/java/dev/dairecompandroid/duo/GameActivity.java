@@ -885,6 +885,18 @@ public final class GameActivity extends Activity {
             wantUpdate = what == OptionsPanel.PICK_UPDATE;
             wantLossless = what == OptionsPanel.PICK_LOSSLESS;
             wantUltimate = what == OptionsPanel.PICK_ULTIMATE;
+            if (wantUpdate && GameData.isInquisition(GameActivity.this)) {
+                // Inquisition: the title update row copies its code patches to Downloads.
+                new Thread(() -> {
+                    final String verdict = GameData.exportInquisitionPatches(GameActivity.this);
+                    Log.i(TAG, "pre-launch: " + verdict);
+                    handler.post(() -> {
+                        pickNote = verdict;
+                        optionsPanel.setLaunchState(launchState());
+                    });
+                }, "patch-export").start();
+                return;
+            }
             if (wantUltimate && GameData.isInquisition(GameActivity.this)) {
                 // Inquisition: a folder - every DLC package in it and under it, however
                 // the download laid them out (DA2 Mobile's way).
@@ -1082,8 +1094,18 @@ public final class GameActivity extends Activity {
             state.imageValue = "Copied";
             state.imageDetail = "Dragon Age: Inquisition's files, copied into the app's folder"
                     + " from a computer.";
-            state.updateValue = "Not needed";
-            state.updateDetail = "Inquisition needs no title update.";
+            // The title update: unpacked by the DLC row; its code patches go to a computer,
+            // which makes the game's code from them (the DLC needs it).
+            int patches = GameData.inquisitionPatches(this).size();
+            state.updateName = "Title update code patches (for the PC)";
+            state.updateValue = patches > 0 ? "Copy to Downloads" : "None yet";
+            String updateNote = pickNote.isEmpty() ? "" : pickNote + " ";
+            state.updateDetail = updateNote + (patches > 0
+                    ? "Title update unpacked (kept aside). Select to copy its " + patches
+                            + " code patches, a few MB, to Downloads/Dragon Age Inquisition"
+                            + " for the computer that makes the game's code from them."
+                    : "The DLC needs the game's last title update. Put it in your DLC"
+                            + " folder and choose that folder with the DLC row.");
             state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
             state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
                     : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"

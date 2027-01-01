@@ -3,12 +3,15 @@ package dev.dairecompandroid.duo;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.util.Log;
@@ -685,6 +688,82 @@ final class GameData {
      */
     static File inquisitionUpdate(Context context) {
         return new File(context.getExternalFilesDir(null), "update");
+    }
+
+    /** The title update's .xexp code patches, in each of its disc folders. */
+    static List<File> inquisitionPatches(Context context) {
+        List<File> found = new ArrayList<>();
+        File[] discs = inquisitionUpdate(context).listFiles();
+        if (discs == null) {
+            return found;
+        }
+        Arrays.sort(discs);
+        for (File disc : discs) {
+            File[] files = disc.isDirectory() ? disc.listFiles() : null;
+            if (files == null) {
+                continue;
+            }
+            Arrays.sort(files);
+            for (File file : files) {
+                if (file.isFile() && file.getName().toLowerCase().endsWith(".xexp")) {
+                    found.add(file);
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * The title update's code patches zipped into Downloads/Dragon Age Inquisition, for the
+     * computer that makes the game's code from them (a few MB, not the update's data).
+     * What happened, in words. Not on the UI thread.
+     */
+    static String exportInquisitionPatches(Context context) {
+        List<File> patches = inquisitionPatches(context);
+        if (patches.isEmpty()) {
+            return "No title update unpacked yet: choose its folder with the DLC row first.";
+        }
+        String name = "dai-title-update-code-patches.zip";
+        ContentResolver resolver = context.getContentResolver();
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        values.put(MediaStore.Downloads.MIME_TYPE, "application/zip");
+        values.put(MediaStore.Downloads.RELATIVE_PATH,
+                Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Inquisition");
+        values.put(MediaStore.Downloads.IS_PENDING, 1);
+        Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) {
+            return "Downloads could not be written.";
+        }
+        File root = inquisitionUpdate(context);
+        long bytes = 0;
+        try (OutputStream out = resolver.openOutputStream(uri);
+             java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+            byte[] buffer = new byte[1 << 16];
+            for (File patch : patches) {
+                String entry = root.toURI().relativize(patch.toURI()).getPath();
+                zip.putNextEntry(new java.util.zip.ZipEntry(entry));
+                try (InputStream in = new FileInputStream(patch)) {
+                    int n;
+                    while ((n = in.read(buffer)) > 0) {
+                        zip.write(buffer, 0, n);
+                        bytes += n;
+                    }
+                }
+                zip.closeEntry();
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "cannot export the code patches", e);
+            resolver.delete(uri, null, null);
+            return "The code patches could not be copied: " + e.getMessage();
+        }
+        ContentValues done = new ContentValues();
+        done.put(MediaStore.Downloads.IS_PENDING, 0);
+        resolver.update(uri, done, null, null);
+        Log.i(TAG, "title update code patches exported: " + patches.size() + " files, "
+                + bytes + " bytes");
+        return String.format(java.util.Locale.ROOT, "Copied %d code patches (%.1f MB) to"
+                + " Downloads/Dragon Age Inquisition/%s.", patches.size(), bytes / 1e6, name);
     }
 
     static File inquisitionDlcFolder(Context context) {

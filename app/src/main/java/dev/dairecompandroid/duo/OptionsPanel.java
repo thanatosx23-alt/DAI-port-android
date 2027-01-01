@@ -123,6 +123,8 @@ final class OptionsPanel {
         String losslessDetail = "";
         String ultimateValue = "";
         String ultimateDetail = "";
+        /** Inquisition: the title update row's own name (its code patches for a computer). */
+        String updateName = "";
         /** Inquisition: the row's name (its DLC folder); empty hides the row. */
         String ultimateName = "";
         /** The header's words on the right. */
@@ -1046,6 +1048,9 @@ final class OptionsPanel {
         values[APP_UPDATE_ROW].setText(launch.appUpdateValue);
         values[IMAGE_ROW].setText(launch.imageValue);
         values[UPDATE_ROW].setText(launch.updateValue);
+        if (!launch.updateName.isEmpty()) {
+            names[UPDATE_ROW].setText(launch.updateName);
+        }
         values[LOSSLESS_ROW].setText(launch.losslessValue);
         values[ULTIMATE_ROW].setText(launch.ultimateValue);
         if (!launch.ultimateName.isEmpty()) {
