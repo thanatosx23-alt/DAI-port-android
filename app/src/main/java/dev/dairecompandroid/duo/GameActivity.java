@@ -1101,7 +1101,8 @@ public final class GameActivity extends Activity {
                         : "Looking for packages in the folder…";
             } else {
                 String dlcNote = pickNote.isEmpty() ? "" : pickNote + " ";
-                state.ultimateValue = "Choose…";
+                int inPlace = GameData.dlcCount(this);
+                state.ultimateValue = inPlace > 0 ? inPlace + " packages" : "Choose…";
                 state.ultimateDetail = dlcNote + "Optional: choose the folder holding your own"
                         + " Xbox 360 Inquisition DLC (unzipped). Every package in it and"
                         + " under it goes in beside the game's files; other files and other"
