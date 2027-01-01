@@ -166,7 +166,7 @@ final class Deck {
                 source.watch(current[0].watches());
                 final Map<String, String> values = DeckSource.parse(source.snapshot());
                 final long[] frames = source.frames();
-                final boolean perf = "on".equals(
+                final boolean perf = !"off".equals(
                         Options.read(filesDir, Options.byFile("perf")));
                 ui.post(() -> {
                     if (presentation != shown) {

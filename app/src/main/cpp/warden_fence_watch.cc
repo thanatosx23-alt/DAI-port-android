@@ -22,9 +22,11 @@
 // (for comparing).
 
 #include <pthread.h>
+#include <sched.h>
 #include <vulkan/vulkan.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -35,7 +37,9 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "warden_affinity.h"
 #include "xenia/base/logging.h"
 
 namespace {
@@ -54,11 +58,38 @@ struct FenceWatch {
   std::thread thread;
 };
 
+// DAI_FENCE_SPIN=1 (a test): the command processor spins on the finished submission
+// instead of sleeping until this thread wakes it, and this thread stays on the
+// performance cores - each of Inquisition's ~10 readback waits a frame otherwise pays
+// two wake-ups (kernel -> this thread -> the waiter), possibly from an efficiency core.
+// Read on each call: the first timeline's thread starts before the title's GPU
+// defaults are set (warden_gpu.cc sets it for Inquisition).
+bool FenceSpin() {
+  const char* value = std::getenv("DAI_FENCE_SPIN");
+  return value && value[0] && std::strcmp(value, "0") != 0;
+}
+
 void Run(FenceWatch* watch) {
   pthread_setname_np(pthread_self(), "GPU fences");
+  bool pinned = false;
   std::unique_lock<std::mutex> lock(watch->mutex);
   for (;;) {
     watch->work.wait(lock, [watch] { return watch->stop || !watch->pending.empty(); });
+    if (!pinned && FenceSpin()) {
+      pinned = true;
+      // The performance cores without the prime one, which the game's main thread
+      // needs; prime plus performance only if the topology wasn't detected that way.
+      const std::vector<int>& cores = warden::Affinity::Get().PerformanceCores();
+      cpu_set_t set;
+      CPU_ZERO(&set);
+      for (int core : cores) {
+        CPU_SET(core, &set);
+      }
+      if (cores.empty() || sched_setaffinity(0, sizeof(set), &set) != 0) {
+        warden::Affinity::Get().PinCurrentThreadToPerformance();
+      }
+      XELOGI("GPU fences: waiters spin, the fence thread on the performance cores (not prime)");
+    }
     if (watch->pending.empty()) {
       return;  // Stopping, and every fence pushed has been waited for.
     }
@@ -136,6 +167,29 @@ extern "C" uint64_t warden_fence_watch_completed(void* handle, int* lost_out) {
 // Waits until the submission is finished; 0, or 1 if the device was lost.
 extern "C" int warden_fence_watch_await(void* handle, uint64_t submission) {
   auto* watch = static_cast<FenceWatch*>(handle);
+  if (FenceSpin()) {
+    // Up to ~100 ms of spinning, then the sleeping wait below. DAI_FENCE_SPIN_US=N
+    // (Inquisition speed 2026-12-29: the phone is heat-bound, and a spinning core is
+    // heat for nothing) spins N microseconds at most instead.
+    static const long spin_us = [] {
+      const char* v = std::getenv("DAI_FENCE_SPIN_US");
+      const long n = v ? std::strtol(v, nullptr, 10) : 100000;
+      return n > 0 ? n : 0;
+    }();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(spin_us);
+    uint32_t spins = 0;
+    while (watch->completed.load(std::memory_order_acquire) < submission &&
+           !watch->lost.load(std::memory_order_acquire)) {
+      if ((++spins & 1023) == 0 && std::chrono::steady_clock::now() > until) {
+        break;
+      }
+      __asm__ volatile("yield");
+    }
+    if (watch->completed.load(std::memory_order_acquire) >= submission ||
+        watch->lost.load(std::memory_order_acquire)) {
+      return watch->lost.load(std::memory_order_acquire) ? 1 : 0;
+    }
+  }
   std::unique_lock<std::mutex> lock(watch->mutex);
   watch->done.wait(lock, [watch, submission] {
     return watch->completed.load(std::memory_order_acquire) >= submission ||

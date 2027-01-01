@@ -604,6 +604,9 @@ add_library(warden SHARED
     warden_extract.cc
     warden_vulkan_loader.cc
     warden_fence_watch.cc
+    warden_cpu_report.cc
+    warden_perf_hint.cc
+    warden_profiler.cc
     warden_eco_shading.cc
     warden_transfer_cutout.cc
     dao_frame_pacer_android.cc)

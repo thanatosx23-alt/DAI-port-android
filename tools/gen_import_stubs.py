@@ -124,18 +124,36 @@ def group_of(name):
     return "other", "uncategorised"
 
 
+# Inquisition (docs/DAI-PLAN.md, Phase 3): its four modules' headers when they were
+# recompiled here (tools/dai/recomp_setup.py), else the names list made from them
+# (tools/dai/build_gamecode.py writes it; import names are disc structure, committed).
+DAI_WORK_PPC = ROOT / "work" / "dai" / "ppc"
+DAI_NAMES = ROOT / "docs" / "data" / "dai-imports.txt"
+
+
+def names_in_header(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return [symbol for symbol, bare in DECLARATION.findall(text)
+            if not GUEST_FUNCTION.match(bare)]
+
+
+def dai_headers():
+    return sorted(DAI_WORK_PPC.glob("*/ppc_recomp_shared.h")) if DAI_WORK_PPC.is_dir() else []
+
+
 def read_imports():
-    if not SHARED_HEADER.is_file():
-        raise SystemExit(
-            f"error: {SHARED_HEADER} not found.\n"
-            f"       The title has not been recompiled - see tools/recompile.py.")
-    text = SHARED_HEADER.read_text(encoding="utf-8", errors="replace")
-    names = []
-    for symbol, bare in DECLARATION.findall(text):
-        if GUEST_FUNCTION.match(bare):
-            continue
-        names.append(symbol)
-    return sorted(set(names))
+    if SHARED_HEADER.is_file():
+        return sorted(set(names_in_header(SHARED_HEADER)))
+    headers = dai_headers()
+    if headers:
+        return sorted(set(n for h in headers for n in names_in_header(h)))
+    if DAI_NAMES.is_file():
+        return sorted(set("__imp__" + line.strip() for line in
+                          DAI_NAMES.read_text(encoding="utf-8").splitlines()
+                          if line.strip() and not line.startswith("#")))
+    raise SystemExit(
+        f"error: {SHARED_HEADER} not found.\n"
+        f"       The title has not been recompiled - see tools/recompile.py.")
 
 
 # Any function defined at the top level of a kernel source file - exports return

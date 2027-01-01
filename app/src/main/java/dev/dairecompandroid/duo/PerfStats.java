@@ -3,7 +3,9 @@ package dev.dairecompandroid.duo;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.app.ActivityManager;
 import android.os.BatteryManager;
+import android.os.PowerManager;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
@@ -37,6 +39,24 @@ final class PerfStats {
     double slowestMs = NONE;
     /** The rate of the 99th-percentile frame time over the frames kept. */
     double onePercentLow = NONE;
+    /** The same for the 99.9th percentile (with 1,000 frames kept, about the slowest). */
+    double pointOnePercentLow = NONE;
+    /** The app's CPU use over the last read, in % of one core (all its threads). */
+    double cpuPercent = NONE;
+    int cpuCores = Runtime.getRuntime().availableProcessors();
+    /** The fastest core's clock now, MHz, where it can be read. */
+    long cpuMhz = -1;
+    /** The app's resident memory and the phone's used and total memory, bytes. */
+    long appBytes = -1;
+    long usedBytes = -1;
+    long totalBytes = -1;
+    /** Android's thermal status (PowerManager.THERMAL_STATUS_*), or -1. */
+    int thermalStatus = -1;
+    /** Android's thermal headroom forecast (1.0 = throttling starts), or NONE. */
+    double thermalHeadroom = NONE;
+    /** The hottest CPU and GPU sensor, °C, where the system lets an app read them. */
+    double cpuCelsius = NONE;
+    double gpuCelsius = NONE;
     /** Watts drawn from the battery, or NONE (on the charger, or unknown). */
     double watts = NONE;
     boolean charging;
@@ -98,6 +118,10 @@ final class PerfStats {
                 long p99 = sorted[(int) Math.floor(sorted.length * 0.99) - 1];
                 onePercentLow = p99 > 0 ? 1e9 / p99 : NONE;
             }
+            if (sorted.length >= 1000) {
+                long p999 = sorted[(int) Math.floor(sorted.length * 0.999) - 1];
+                pointOnePercentLow = p999 > 0 ? 1e9 / p999 : NONE;
+            }
         }
         if (now - lastSlowRead > 1_000_000_000L) {
             lastSlowRead = now;
@@ -125,6 +149,7 @@ final class PerfStats {
                 watts = Math.abs(microamps) / 1e6 * millivolts / 1e3;
             }
         }
+        readSystem(context);
         String busy = readLine("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage");
         gpuBusy = busy != null ? busy.replace(" ", "") : null;
         String clock = readLine("/sys/class/kgsl/kgsl-3d0/gpuclk");
@@ -135,6 +160,83 @@ final class PerfStats {
             } catch (NumberFormatException e) {
                 gpuMhz = -1;
             }
+        }
+    }
+
+    /** The thermal zones found for the CPU and the GPU (looked for once). */
+    private String[] cpuZones;
+    private String[] gpuZones;
+    private long lastCpuTicks = -1;
+    private long lastCpuNanos;
+
+    /** The app's CPU time, the cores' clocks, memory and Android's thermal state. */
+    private void readSystem(Context context) {
+        // /proc/self/stat: fields 14 and 15 are the process's user and system time in
+        // clock ticks (100 a second on Android). The text after the name's ')' is split.
+        String stat = readLine("/proc/self/stat");
+        long nanos = System.nanoTime();
+        if (stat != null && stat.lastIndexOf(')') > 0) {
+            String[] fields = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
+            try {
+                long ticks = Long.parseLong(fields[11]) + Long.parseLong(fields[12]);
+                if (lastCpuTicks >= 0 && nanos > lastCpuNanos) {
+                    cpuPercent = (ticks - lastCpuTicks) * 10_000_000.0 * 100
+                            / (nanos - lastCpuNanos);
+                }
+                lastCpuTicks = ticks;
+                lastCpuNanos = nanos;
+            } catch (RuntimeException e) {
+                cpuPercent = NONE;
+            }
+        }
+        cpuMhz = -1;
+        for (int core = 0; core < cpuCores; core++) {
+            String clock = readLine("/sys/devices/system/cpu/cpu" + core
+                    + "/cpufreq/scaling_cur_freq");
+            if (clock != null) {
+                try {
+                    cpuMhz = Math.max(cpuMhz, Long.parseLong(clock.trim()) / 1000);
+                } catch (NumberFormatException e) {
+                    // Left as it is.
+                }
+            }
+        }
+        appBytes = -1;
+        String status = null;
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/self/status"))) {
+            for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                if (line.startsWith("VmRSS:")) {
+                    status = line;
+                    break;
+                }
+            }
+        } catch (Exception e) {
+            status = null;
+        }
+        if (status != null) {
+            try {
+                appBytes = Long.parseLong(status.replaceAll("[^0-9]", "")) * 1024;
+            } catch (NumberFormatException e) {
+                appBytes = -1;
+            }
+        }
+        if (cpuZones == null) {
+            findZones();
+        }
+        cpuCelsius = hottest(cpuZones);
+        gpuCelsius = hottest(gpuZones);
+        ActivityManager activities = context.getSystemService(ActivityManager.class);
+        if (activities != null) {
+            ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+            activities.getMemoryInfo(memory);
+            totalBytes = memory.totalMem;
+            usedBytes = memory.totalMem - memory.availMem;
+        }
+        PowerManager power = context.getSystemService(PowerManager.class);
+        if (power != null) {
+            thermalStatus = power.getCurrentThermalStatus();
+            float headroom = power.getThermalHeadroom(10);
+            thermalHeadroom = Float.isNaN(headroom) ? NONE : headroom;
         }
     }
 
@@ -177,6 +279,160 @@ final class PerfStats {
         return onePercentLow == NONE ? "–" : String.format(Locale.ROOT, "%.1f", onePercentLow);
     }
 
+    String pointOneLow() {
+        return pointOnePercentLow == NONE ? "–"
+                : String.format(Locale.ROOT, "%.1f", pointOnePercentLow);
+    }
+
+    /** The CPU, the memory and Android's thermal state, one line. */
+    String system() {
+        StringBuilder out = new StringBuilder();
+        if (cpuPercent != NONE) {
+            out.append(String.format(Locale.ROOT, "CPU %.0f%% of %d cores",
+                    cpuPercent / cpuCores, cpuCores));
+            if (cpuMhz > 0) {
+                out.append(String.format(Locale.ROOT, ", up to %d MHz", cpuMhz));
+            }
+            if (cpuCelsius != NONE) {
+                out.append(String.format(Locale.ROOT, ", %.0f °C", cpuCelsius));
+            }
+        }
+        if (totalBytes > 0) {
+            if (out.length() > 0) {
+                out.append("   ·   ");
+            }
+            out.append(String.format(Locale.ROOT, "RAM %.1f of %.1f GB", usedBytes / 1e9,
+                    totalBytes / 1e9));
+            if (appBytes > 0) {
+                out.append(String.format(Locale.ROOT, " (game %.1f)", appBytes / 1e9));
+            }
+        }
+        if (thermalStatus >= 0) {
+            if (out.length() > 0) {
+                out.append("   ·   ");
+            }
+            out.append("Heat ").append(thermal(thermalStatus));
+            if (thermalHeadroom != NONE) {
+                out.append(String.format(Locale.ROOT, " (%.0f%% to throttling)",
+                        Math.min(999, thermalHeadroom * 100)));
+            }
+        }
+        return out.toString();
+    }
+
+    private void findZones() {
+        java.util.List<String> cpu = new java.util.ArrayList<>();
+        java.util.List<String> gpu = new java.util.ArrayList<>();
+        java.io.File[] zones = new java.io.File("/sys/class/thermal").listFiles();
+        if (zones != null) {
+            for (java.io.File zone : zones) {
+                if (!zone.getName().startsWith("thermal_zone")) {
+                    continue;
+                }
+                String type = readLine(zone.getPath() + "/type");
+                if (type == null || readLine(zone.getPath() + "/temp") == null) {
+                    continue;
+                }
+                type = type.toLowerCase(Locale.ROOT);
+                if (type.startsWith("cpu") || type.contains("cpuss")) {
+                    cpu.add(zone.getPath() + "/temp");
+                } else if (type.startsWith("gpu") || type.contains("gpuss")) {
+                    gpu.add(zone.getPath() + "/temp");
+                }
+            }
+        }
+        cpuZones = cpu.toArray(new String[0]);
+        gpuZones = gpu.toArray(new String[0]);
+        android.util.Log.i("Warden", "perf overlay: " + cpuZones.length + " CPU and "
+                + gpuZones.length + " GPU temperature sensors readable");
+    }
+
+    /** The hottest of the zones, °C (they read millidegrees), or NONE. */
+    private static double hottest(String[] zones) {
+        double best = NONE;
+        for (String zone : zones) {
+            String value = readLine(zone);
+            if (value == null) {
+                continue;
+            }
+            try {
+                double celsius = Long.parseLong(value.trim()) / 1000.0;
+                if (celsius > 0 && celsius < 150) {
+                    best = Math.max(best, celsius);
+                }
+            } catch (NumberFormatException e) {
+                // Skipped.
+            }
+        }
+        return best;
+    }
+
+    // ---- short forms for the overlay's layouts ----
+
+    String cpuShort() {
+        StringBuilder out = new StringBuilder();
+        if (cpuPercent != NONE) {
+            out.append(String.format(Locale.ROOT, "%.0f%%", cpuPercent / cpuCores));
+        }
+        if (cpuCelsius != NONE) {
+            out.append(out.length() > 0 ? " " : "").append(String.format(Locale.ROOT,
+                    "%.0f°C", cpuCelsius));
+        }
+        if (cpuMhz > 0) {
+            out.append(out.length() > 0 ? " " : "").append(cpuMhz).append(" MHz");
+        }
+        return out.length() > 0 ? out.toString() : "–";
+    }
+
+    String gpuShort() {
+        StringBuilder out = new StringBuilder();
+        if (gpuBusy != null) {
+            out.append(gpuBusy);
+        }
+        if (gpuCelsius != NONE) {
+            out.append(out.length() > 0 ? " " : "").append(String.format(Locale.ROOT,
+                    "%.0f°C", gpuCelsius));
+        }
+        if (gpuMhz > 0) {
+            out.append(out.length() > 0 ? " " : "").append(gpuMhz).append(" MHz");
+        }
+        return out.length() > 0 ? out.toString() : "–";
+    }
+
+    String ramShort() {
+        if (totalBytes <= 0) {
+            return "–";
+        }
+        return String.format(Locale.ROOT, "%.1f/%.0f GB", usedBytes / 1e9, totalBytes / 1e9)
+                + (appBytes > 0 ? String.format(Locale.ROOT, " (%.1f)", appBytes / 1e9) : "");
+    }
+
+    String batteryShort() {
+        if (batteryPercent < 0) {
+            return "–";
+        }
+        return String.format(Locale.ROOT, "%d%% %.0f°C", batteryPercent, batteryCelsius)
+                + (charging ? " +" : watts != NONE
+                        ? String.format(Locale.ROOT, " %.1f W", watts) : "");
+    }
+
+    String heatShort() {
+        return thermalStatus < 0 ? "–" : thermal(thermalStatus);
+    }
+
+    private static String thermal(int status) {
+        switch (status) {
+            case 0: return "none";
+            case 1: return "light";
+            case 2: return "moderate";
+            case 3: return "severe";
+            case 4: return "critical";
+            case 5: return "emergency";
+            case 6: return "shutdown";
+            default: return "?";
+        }
+    }
+
     String power() {
         if (charging) {
             return "on the charger";
@@ -198,6 +454,9 @@ final class PerfStats {
             out.append("GPU ").append(gpuBusy).append(" busy");
             if (gpuMhz > 0) {
                 out.append(" at ").append(gpuMhz).append(" MHz");
+            }
+            if (gpuCelsius != NONE) {
+                out.append(String.format(Locale.ROOT, ", %.0f °C", gpuCelsius));
             }
         }
         return out.toString();

@@ -167,7 +167,8 @@ final class NativeBridge {
      *
      * @return what happened, in words for the launch screen
      */
-    static native String installDlc(int fd, String contentDir, String titleUpdatePath);
+    static native String installDlc(int fd, String contentDir, String titleUpdatePath,
+            int titleId);
 
     /**
      * PLAN 12.5: the title update package's default.xexp written to {@code outPath}, for
@@ -202,6 +203,9 @@ final class NativeBridge {
 
     /** {now ns, the game's swaps so far, presents so far, its last frame intervals ns...}. */
     static native long[] deckFrames();
+
+    /** A line into the run's log (the one Debugging Mode keeps). */
+    static native void logNote(String line);
 
     /**
      * PLAN 8.8: a tap on the deck's quickbar - quick slot 0-5 pressed as its own button

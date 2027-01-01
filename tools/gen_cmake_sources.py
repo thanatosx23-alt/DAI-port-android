@@ -35,6 +35,7 @@ DEFAULT_OUT = ROOT / "build" / "gen" / "runtime-sources.cmake"
 # TU7: the tu6 config handles TU7, whose code differs only in a version number.
 GUEST_BUILD = "ppc_tu6"
 GENERATED = ROOT / "recomp" / "generated"
+DAI_DEFAULT = ROOT / "work" / "dai" / "ppc" / "Default"
 # simde maps the x86 intrinsics XenonRecomp emits onto NEON. The generated units
 # include <x86/sse.h> directly, so its parent has to be on the include path.
 SIMDE = ROOT / "third_party" / "XenonRecomp" / "thirdparty" / "simde"
@@ -81,6 +82,12 @@ def generate(scope):
     # would be slow to produce and enormous to ship.
     guest_dir = GENERATED / GUEST_BUILD
     guest = sorted(guest_dir.glob("*.cpp")) if guest_dir.is_dir() else []
+    if not guest_dir.is_dir() and (DAI_DEFAULT / "ppc_config.h").is_file():
+        # Inquisition (docs/DAI-PLAN.md, Phase 3): no Origins recompile here, so the
+        # runtime is built against default.xex's generated headers, as the desktop host
+        # is (tools/dai/host/build_host.py). Its code is libdaigame.so, built on its own
+        # (tools/dai/build_gamecode.py), so no guest sources go into this build.
+        guest_dir, guest = DAI_DEFAULT, []
     lines.append("set(DAO_GUEST_SOURCES")
     lines += [f"    {cmake_path(s)}" for s in guest]
     lines.append(")")

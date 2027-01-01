@@ -34,7 +34,7 @@
 
     <application
         android:label="${appLabel}"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@drawable/ic_launcher_dai"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:largeHeap="true"

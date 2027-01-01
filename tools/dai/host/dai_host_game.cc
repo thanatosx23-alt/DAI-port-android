@@ -15,6 +15,12 @@
 
 #include "ppc_config.h"  // Default's: the host build puts work/dai/ppc/Default on the path
 
+// Each DLL's translated functions, built with its module's prefix. Weak, so the host
+// links with any subset of the modules built.
+extern PPCFuncMapping PPCFuncMappings_DA3_Main[] __attribute__((weak));
+extern PPCFuncMapping PPCFuncMappings_DA3_Splash[] __attribute__((weak));
+extern PPCFuncMapping PPCFuncMappings_Engine_BuildInfo[] __attribute__((weak));
+
 namespace warden::game {
 namespace {
 
@@ -61,6 +67,18 @@ bool Load(const std::string&, std::string*) {
 bool Loaded() { return g_loaded; }
 
 const PPCFuncMapping* Mappings() { return g_mappings; }
+
+const char* const kInquisitionDlls[3] = {"DA3.Main.xex", "DA3.Splash.xex",
+                                         "Engine.BuildInfo.xex"};
+
+bool IsInquisition() { return true; }
+
+const PPCFuncMapping* ModuleMappings(const std::string& file) {
+  if (file == kInquisitionDlls[0]) return PPCFuncMappings_DA3_Main;
+  if (file == kInquisitionDlls[1]) return PPCFuncMappings_DA3_Splash;
+  if (file == kInquisitionDlls[2]) return PPCFuncMappings_Engine_BuildInfo;
+  return nullptr;
+}
 
 uint64_t ImageBase() { return kConfig[0]; }
 uint64_t ImageSize() { return kConfig[1]; }

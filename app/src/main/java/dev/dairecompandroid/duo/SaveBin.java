@@ -100,6 +100,21 @@ final class SaveBin {
     // ---- the saves ----
 
     private static Entry entry(File folder, File display, boolean earlier) {
+        if (SavesPage.isInquisitionSave(folder)) {
+            Entry e = new Entry();
+            e.folder = folder;
+            e.display = display != null && display.isFile() ? display : null;
+            e.slot = folder.getName();
+            // One profile per hash: DAISAVE + 4 + the 8-digit hash + .DAS.
+            String hash = e.slot.length() >= 19 ? e.slot.substring(11, 19) : e.slot;
+            e.id = hash.toLowerCase(Locale.ROOT);
+            e.who = "Inquisitor (" + hash.toUpperCase(Locale.ROOT) + ")";
+            e.time = new File(folder, folder.getName()).lastModified();
+            e.what = SavesPage.inquisitionLabel(folder.getName(), e.time)
+                    + (earlier ? "  earlier copy" : "");
+            e.earlier = earlier;
+            return e;
+        }
         File met = new File(folder, "Saves/savegame.met");
         if (!met.isFile()) {
             return null;
@@ -520,6 +535,10 @@ final class SaveBin {
                 Log.w(TAG, "saves: " + e.folder + " not restored");
                 continue;
             }
+            if (!slot.equals(e.slot) && new File(target, e.slot).isFile()) {
+                // An Inquisition save's file is named for its folder.
+                new File(target, e.slot).renameTo(new File(target, slot));
+            }
             File name = new File(savesDir, slot + ".name");
             if (e.display == null || !e.display.renameTo(name)) {
                 writeName(name, (e.who != null ? e.who + " - " : "") + e.what.split("  ")[0]);
@@ -569,6 +588,16 @@ final class SaveBin {
 
     /** The character's next manual slot (`_<n>_u!0`, one past their highest). */
     private String freeSlot(String like) {
+        if (like.length() == 23 && like.toUpperCase(Locale.ROOT).startsWith("DAISAVE")) {
+            // Inquisition: the profile's first free manual slot.
+            String hash = like.substring(11, 19).toUpperCase(Locale.ROOT);
+            for (int n = 1; n < 1000; n++) {
+                String candidate = String.format(Locale.ROOT, "DAISAVEU%03d%s.DAS", n, hash);
+                if (!new File(savesDir, candidate).exists()) {
+                    return candidate;
+                }
+            }
+        }
         Matcher m = SLOT.matcher(like);
         String character = m.matches() ? m.group(1) : "0x10000000";
         int highest = 0;

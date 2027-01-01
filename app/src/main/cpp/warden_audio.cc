@@ -455,6 +455,24 @@ void OnAudioError(AAudioStream* stream, void*, aaudio_result_t error) {
   }).detach();
 }
 
+// A stream that would not open or start (AAUDIO_ERROR_DISCONNECTED while the output
+// device was changing, as the first boot of a session can catch it) is tried again a
+// second later, up to a minute, rather than leaving the title silent for the session.
+std::atomic<int> g_open_retries{0};
+
+void RetryOpenLater() {
+  if (g_open_retries.fetch_add(1, std::memory_order_relaxed) >= 60) {
+    return;
+  }
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::lock_guard<std::mutex> lock(g_stream_mutex);
+    if (!g_stream && !g_output_paused) {
+      OpenStreamLocked();
+    }
+  }).detach();
+}
+
 void OpenStreamLocked() {
   AAudioStreamBuilder* builder = nullptr;
   aaudio_result_t result = AAudio_createStreamBuilder(&builder);
@@ -479,6 +497,7 @@ void OpenStreamLocked() {
   if (result != AAUDIO_OK || !stream) {
     XELOGE("XAudio output: cannot open a stream ({}); the title's clock stays on the "
            "steady clock", AAudio_convertResultToText(result));
+    RetryOpenLater();
     return;
   }
   g_stream_channels = AAudioStream_getChannelCount(stream);
@@ -502,9 +521,11 @@ void OpenStreamLocked() {
     XELOGE("XAudio output: the stream would not start ({})",
            AAudio_convertResultToText(result));
     AAudioStream_close(stream);
+    RetryOpenLater();
     return;
   }
   g_stream = stream;
+  g_open_retries.store(0, std::memory_order_relaxed);
   {
     std::lock_guard<std::mutex> lock(g_route_mutex);
     g_stream_device = AAudioStream_getDeviceId(stream);

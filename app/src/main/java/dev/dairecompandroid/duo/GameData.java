@@ -62,11 +62,82 @@ final class GameData {
 
     /** Dragon Age: Origins, as the STFS header and the XEX2 header both record it. */
     private static final int TITLE_ID = 0x454108C0;
+    /** Dragon Age: Inquisition, as its disc's XEX2 header and its DLC packages record it. */
+    static final int DAI_TITLE_ID = 0x45410997;
     /** STFS content type for a title update. */
     private static final int CONTENT_TITLE_UPDATE = 0x000B0000;
     private static final int STFS_CONTENT_TYPE = 0x344;
     private static final int STFS_TITLE_ID = 0x360;
     private static final int STFS_HEADER = STFS_TITLE_ID + 4;
+
+    /**
+     * Inquisition (docs/DAI-PLAN.md, Phase 3), while developing: its play disc's files
+     * (default.xex, the three DLLs, Data/) copied from a computer into {@link #destination},
+     * its four install packages beside them in {@code content/00000002/}, and its game code
+     * (tools/dai/build_gamecode.py) in {@code gamecode/libdaigame.so}, all under the app's
+     * shared folder (Android/data/&lt;package&gt;/files), which a computer reaches over USB.
+     *
+     * @return true when the copied files are an Inquisition game folder: the launcher
+     *     then starts it as it is, without the Origins disc, title update or Build steps
+     */
+    static boolean isInquisition(Context context) {
+        File dir = destination(context);
+        return new File(dir, "default.xex").isFile() && new File(dir, "DA3.Main.xex").isFile();
+    }
+
+    /** Where the runtime loads Inquisition's game code from (warden_game_library.cc). */
+    static File inquisitionCode(Context context) {
+        return new File(context.getFilesDir(), "gamecode/libdaigame.so");
+    }
+
+    /**
+     * Readies a copied Inquisition folder: the game code copied in from the shared
+     * folder (a library cannot be loaded from there) when it is new or changed, and the
+     * extraction's stamp written, since the files were copied rather than extracted.
+     *
+     * @return what was done, a line for the report; empty when there was nothing to do
+     */
+    static String prepareInquisition(Context context) {
+        if (!isInquisition(context)) {
+            return "";
+        }
+        StringBuilder done = new StringBuilder();
+        File stamp = new File(destination(context), "extraction-complete.txt");
+        if (!stamp.isFile()) {
+            try (OutputStream out = new FileOutputStream(stamp)) {
+                out.write("copied from a computer (Inquisition)\n".getBytes(StandardCharsets.UTF_8));
+                done.append("  game folder marked as complete\n");
+            } catch (IOException e) {
+                Log.e(TAG, "could not mark the copied game folder", e);
+            }
+        }
+        File source = new File(context.getExternalFilesDir(null), "gamecode/libdaigame.so");
+        File target = inquisitionCode(context);
+        if (source.isFile() && (source.length() != target.length()
+                || source.lastModified() > target.lastModified())) {
+            File partial = new File(target.getPath() + ".part");
+            target.getParentFile().mkdirs();
+            try (InputStream in = new FileInputStream(source);
+                    OutputStream out = new FileOutputStream(partial)) {
+                byte[] buffer = new byte[1 << 20];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                }
+            } catch (IOException e) {
+                Log.e(TAG, "could not copy the game code in", e);
+                partial.delete();
+                return done + "  the game code could not be copied in: " + e.getMessage() + "\n";
+            }
+            target.delete();
+            if (partial.renameTo(target)) {
+                target.setReadOnly();
+                done.append(String.format(java.util.Locale.ROOT,
+                        "  game code copied in (%.1f MB)\n", target.length() / 1e6));
+            }
+        }
+        return done.toString();
+    }
 
     /** Where the extraction lands: app-scoped, on the big volume, needs no permission. */
     static File destination(Context context) {
@@ -603,6 +674,80 @@ final class GameData {
         return new File(context.getFilesDir(), "content/00000002");
     }
 
+    /**
+     * Inquisition's downloadable content: the shared folder's content/00000002/, beside
+     * gamedata/, which the runtime mounts (warden_runtime.cc, WARDEN_PACKAGES_DIR) - where
+     * the disc's install packages already are.
+     */
+    static File inquisitionDlcFolder(Context context) {
+        return new File(context.getExternalFilesDir(null), "content/00000002");
+    }
+
+    /** The display name of a picked document, for the launcher's words; "a file" if none. */
+    static String displayName(Context context, Uri uri) {
+        try (Cursor cursor = context.getContentResolver().query(uri,
+                new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) {
+                return cursor.getString(0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "no name for " + uri + ": " + e.getMessage());
+        }
+        return "a file";
+    }
+
+    /**
+     * Every Xbox 360 package (LIVE, PIRS or CON) in a chosen folder and the folders under
+     * it, however a download laid them out. Only each file's first four bytes are read.
+     * From DA2 Mobile (0.3.7).
+     */
+    static List<Uri> packagesInTree(Context context, Uri tree) {
+        List<Uri> found = new ArrayList<>();
+        ContentResolver resolver = context.getContentResolver();
+        List<String> pending = new ArrayList<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < 20000) {
+            String parent = pending.remove(pending.size() - 1);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+            try (Cursor cursor = resolver.query(children, new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+                if (cursor == null) {
+                    continue;
+                }
+                while (cursor.moveToNext()) {
+                    ++visited;
+                    String id = cursor.getString(0);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1))) {
+                        pending.add(id);
+                        continue;
+                    }
+                    if (cursor.getLong(2) < 0x1800) {
+                        continue;
+                    }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                    byte[] magic = new byte[4];
+                    try (InputStream in = resolver.openInputStream(file)) {
+                        if (in == null || in.read(magic) != 4) {
+                            continue;
+                        }
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    String tag = new String(magic, StandardCharsets.US_ASCII);
+                    if (tag.equals("LIVE") || tag.equals("PIRS") || tag.equals("CON ")) {
+                        found.add(file);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "cannot list " + parent + ": " + e.getMessage());
+            }
+        }
+        return found;
+    }
+
     /** PLAN 10.10: a picked package, or a disc image holding packages, installed. */
     static String installDlc(Context context, Uri uri) {
         try {
@@ -611,9 +756,15 @@ final class GameData {
             if (descriptor == null) {
                 return "A file could not be opened.";
             }
+            if (isInquisition(context)) {
+                File folder = inquisitionDlcFolder(context);
+                folder.mkdirs();
+                return NativeBridge.installDlc(descriptor.detachFd(), folder.getAbsolutePath(),
+                        "", DAI_TITLE_ID);
+            }
             return NativeBridge.installDlc(descriptor.detachFd(),
                     dlcFolder(context).getAbsolutePath(),
-                    disc2TitleUpdate(context).getAbsolutePath());
+                    disc2TitleUpdate(context).getAbsolutePath(), TITLE_ID);
         } catch (Exception e) {
             Log.e(TAG, "cannot open " + uri, e);
             return "A file could not be opened.";
@@ -625,7 +776,8 @@ final class GameData {
      * installed from mods (mod-&lt;id&gt;, PLAN 10.19), which the Mods page lists.
      */
     static int dlcCount(Context context) {
-        File[] entries = dlcFolder(context).listFiles();
+        File[] entries = (isInquisition(context) ? inquisitionDlcFolder(context)
+                : dlcFolder(context)).listFiles();
         int count = 0;
         if (entries != null) {
             for (File entry : entries) {

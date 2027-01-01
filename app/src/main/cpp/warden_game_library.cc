@@ -3,6 +3,7 @@
 #include "warden_game_library.h"
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <cstring>
 #include <set>
@@ -24,8 +25,53 @@ void* g_handle = nullptr;
 const PPCFuncMapping kNoMappings[1] = {};
 const PPCFuncMapping* g_mappings = kNoMappings;
 uint64_t g_config[4] = {};
+// Inquisition's library (IsInquisition): its DLLs' tables, as kInquisitionDlls orders them.
+bool g_inquisition = false;
+const PPCFuncMapping* g_dll_mappings[3] = {};
+
+// Inquisition's: the executable's table and each DLL's carry their module's symbol
+// prefix (tools/dai/recomp_setup.py), so they sit side by side in one library.
+const char* const kDllMappingSymbols[3] = {"PPCFuncMappings_DA3_Main",
+                                           "PPCFuncMappings_DA3_Splash",
+                                           "PPCFuncMappings_Engine_BuildInfo"};
+
+// Loads Inquisition's library (tools/dai/build_gamecode.py): it forwards none of the
+// runtime's overrides and has none of the Origins functions the runtime names - those
+// stay null, as on the desktop host (tools/dai/host/dai_host_game.cc).
+bool LoadInquisition(void* handle, const std::string& path, const char* abi,
+                     std::string* error) {
+  const auto* mappings = static_cast<const PPCFuncMapping*>(dlsym(handle, "PPCFuncMappings_Default"));
+  const auto* config = static_cast<const uint64_t*>(dlsym(handle, "warden_gamecode_config"));
+  if (!mappings || !config) {
+    *error = "Inquisition's game code has no function table for default.xex";
+    dlclose(handle);
+    return false;
+  }
+  size_t unbound = 0;
+  for (Symbol* symbol = g_symbols; symbol; symbol = symbol->next) {
+    *symbol->slot = nullptr;
+    ++unbound;
+  }
+  std::string dlls;
+  for (size_t i = 0; i < 3; ++i) {
+    g_dll_mappings[i] = static_cast<const PPCFuncMapping*>(dlsym(handle, kDllMappingSymbols[i]));
+    dlls += std::string(dlls.empty() ? "" : ", ") + kInquisitionDlls[i] +
+            (g_dll_mappings[i] ? "" : " (absent)");
+  }
+  std::memcpy(g_config, config, sizeof(g_config));
+  g_mappings = mappings;
+  g_handle = handle;
+  g_inquisition = true;
+  XELOGI("game code: {} loaded (Inquisition, ABI {}): default.xex image {:08X}+{:X}, code "
+         "{:08X}+{:X}; DLLs: {}; {} Origins functions the runtime names stay unbound",
+         path, abi, g_config[0], g_config[1], g_config[2], g_config[3], dlls, unbound);
+  return true;
+}
 
 }  // namespace
+
+const char* const kInquisitionDlls[3] = {"DA3.Main.xex", "DA3.Splash.xex",
+                                         "Engine.BuildInfo.xex"};
 
 Symbol::Symbol(const char* name_in, void** slot_in) : name(name_in), slot(slot_in), next(g_symbols) {
   g_symbols = this;
@@ -36,6 +82,12 @@ Override::Override(const char* name_in) : name(name_in), next(g_overrides) {
 }
 
 std::string LibraryPath(const std::string& files_dir) {
+  // Inquisition's library, when there is one (made on the computer while developing,
+  // copied in by the app: GameCode.java), else the one the app makes on the device.
+  const std::string inquisition = files_dir + "/gamecode/libdaigame.so";
+  if (access(inquisition.c_str(), R_OK) == 0) {
+    return inquisition;
+  }
   return files_dir + "/gamecode/libdaogame.so";
 }
 
@@ -55,6 +107,10 @@ bool Load(const std::string& path, std::string* error) {
              (abi ? abi : "none") + ", this one is " + WARDEN_GAMECODE_ABI + ")";
     dlclose(handle);
     return false;
+  }
+  if (const auto* title = static_cast<const char*>(dlsym(handle, "warden_gamecode_title"));
+      title && std::strcmp(title, "DAI") == 0) {
+    return LoadInquisition(handle, path, abi, error);
   }
   const auto* mappings = static_cast<const PPCFuncMapping*>(dlsym(handle, "PPCFuncMappings_tu6"));
   const auto* config = static_cast<const uint64_t*>(dlsym(handle, "warden_gamecode_config"));
@@ -124,6 +180,17 @@ bool Load(const std::string& path, std::string* error) {
 bool Loaded() { return g_handle != nullptr; }
 
 const PPCFuncMapping* Mappings() { return g_mappings; }
+
+bool IsInquisition() { return g_inquisition; }
+
+const PPCFuncMapping* ModuleMappings(const std::string& file) {
+  for (size_t i = 0; i < 3; ++i) {
+    if (file == kInquisitionDlls[i]) {
+      return g_dll_mappings[i];
+    }
+  }
+  return nullptr;
+}
 
 uint64_t ImageBase() { return g_config[0]; }
 uint64_t ImageSize() { return g_config[1]; }

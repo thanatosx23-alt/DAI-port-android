@@ -687,6 +687,32 @@ DAI_EE_CONTEXT_EDITS = [
     ("interrupt masking helpers", 'inline bool PPCStoreConditional64(uint8_t* base, uint32_t ea, uint64_t expected, uint64_t desired)\n{\n    return PPCStoreConditional<uint64_t>(base, ea, expected, desired);\n}\n', "inline bool PPCStoreConditional64(uint8_t* base, uint32_t ea, uint64_t expected, uint64_t desired)\n{\n    return PPCStoreConditional<uint64_t>(base, ea, expected, desired);\n}\n\n// DAI interrupt masking: on the console a thread that clears MSR[EE] cannot be\n// preempted, so no other thread on its hardware thread runs until it sets EE again,\n// and the title keeps per-core data that only such sections touch. Here each of the\n// six hardware threads (the PCR's current_cpu, r13 + 0x10C, set by\n// KeSetAffinityThread) has a lock that a thread holds while its EE is clear.\n#include <mutex>\n#define DAI_INTERRUPT_MASKING 1\ninline std::recursive_mutex& PPCCoreLock(uint32_t core)\n{\n    static std::recursive_mutex locks[6];\n    return locks[core % 6];\n}\ninline thread_local std::recursive_mutex* g_ppcHeldCoreLock;\ntemplate <typename Context>\ninline void PPCSetMsr(Context& ctx, uint8_t* base, uint64_t value)\n{\n    const bool was_enabled = (ctx.msr & 0x8000) != 0;\n    const bool enabled = (value & 0x8000) != 0;\n    if (was_enabled && !enabled && !g_ppcHeldCoreLock)\n    {\n        std::recursive_mutex& lock = PPCCoreLock(base[ctx.r13.u32 + 0x10C]);\n        lock.lock();\n        g_ppcHeldCoreLock = &lock;\n    }\n    else if (!was_enabled && enabled && g_ppcHeldCoreLock)\n    {\n        std::recursive_mutex* lock = g_ppcHeldCoreLock;\n        g_ppcHeldCoreLock = nullptr;\n        lock->unlock();\n    }\n    ctx.msr = value;\n}\n"),
 ]
 
+# DAI fixed context layout (2026-12-17): XenonRecomp's *_as_local options and skip_msr
+# drop their fields from PPCContext, so a title recompiled with them has a context of
+# another shape than the runtime's (compiled with every field): the first test of the
+# options (libdaigame v3) read zeros for every kernel call's arguments and the title
+# quit 3 s in. The fields stay in the struct whatever the options; translated code
+# that keeps a register in a local just never touches its field.
+DAI_LAYOUT_MARKER = "DAI fixed context layout"
+DAI_LAYOUT_EDITS = []
+for _option, _first in (
+        ("NON_ARGUMENT_AS_LOCAL", "PPCRegister r0;"),
+        ("NON_ARGUMENT_AS_LOCAL", "PPCRegister r2;"),
+        ("NON_ARGUMENT_AS_LOCAL", "PPCRegister r11;"),
+        ("NON_ARGUMENT_AS_LOCAL", "PPCRegister f0;"),
+        ("NON_ARGUMENT_AS_LOCAL", "PPCVRegister v32;"),
+        ("NON_VOLATILE_AS_LOCAL", "PPCRegister r14;"),
+        ("SKIP_LR", "uint64_t lr;"),
+        ("CTR_AS_LOCAL", "PPCRegister ctr;"),
+        ("XER_AS_LOCAL", "PPCXERRegister xer;"),
+        ("RESERVED_AS_LOCAL", "PPCRegister reserved;"),
+        ("SKIP_MSR", "uint32_t msr = 0x200A000;"),
+        ("CR_AS_LOCAL", "PPCCRRegister cr0;")):
+    DAI_LAYOUT_EDITS.append((
+        "context keeps " + _first.split()[-1].rstrip(";"),
+        "#ifndef PPC_CONFIG_%s\n    %s" % (_option, _first),
+        "#if 1  // %s: was #ifndef PPC_CONFIG_%s\n    %s" % (DAI_LAYOUT_MARKER, _option, _first)))
+
 GROUPS = [
     ("XenonRecomp/recompiler.cpp", MARKER, EDITS),
     ("XenonRecomp/recompiler.h", PREFIX_MARKER, PREFIX_EDITS_H),
@@ -704,6 +730,7 @@ GROUPS = [
     ("XenonUtils/ppc_context.h", DAI_RES_MARKER, DAI_RES_CONTEXT_EDITS),
     ("XenonRecomp/recompiler.cpp", DAI_EE_MARKER, DAI_EE_EDITS),
     ("XenonUtils/ppc_context.h", DAI_EE_MARKER, DAI_EE_CONTEXT_EDITS),
+    ("XenonUtils/ppc_context.h", DAI_LAYOUT_MARKER, DAI_LAYOUT_EDITS),
 ]
 
 

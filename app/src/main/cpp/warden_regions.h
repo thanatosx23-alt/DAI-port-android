@@ -8,8 +8,7 @@
 // (the title sees those through the 0xA0000000, 0xC0000000 and 0xE0000000 views, which
 // all alias the same 512 MB; Physical() strips the view).
 //
-// The heap never frees (NtFreeVirtualMemory keeps what it is given), so regions are only
-// ever added. Pure; not thread-safe: the heap's lock covers it.
+// A whole allocation released (MEM_RELEASE) is removed; decommits keep their region. Pure; not thread-safe: the heap's lock covers it.
 #ifndef WARDEN_REGIONS_H_
 #define WARDEN_REGIONS_H_
 
@@ -50,6 +49,8 @@ class Map {
   // or the free space from that page to the next allocation, or to `space_end`.
   // nullopt when address >= space_end.
   std::optional<Info> Query(uint32_t address, uint32_t space_end) const;
+  // Forgets the allocation that starts exactly at `base` (a MEM_RELEASE).
+  void Remove(uint32_t base) { regions_.erase(base); }
   // The size of the allocation that starts exactly at `base`, else 0.
   uint32_t SizeAt(uint32_t base) const;
   // The protection of the allocation holding `address`, else 0.

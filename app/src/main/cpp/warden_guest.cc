@@ -28,12 +28,16 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
 #include <vector>
 #include <mutex>
 
 #include "ppc_recomp_shared.h"
 #include "warden_game_library.h"
 #include "warden_affinity.h"
+#include "warden_profiler.h"
 #include "warden_guest_heap.h"
 #include "warden_guest_info.h"
 #include "warden_suspend.h"
@@ -173,6 +177,64 @@ void StoreBe32(uint8_t* base, uint32_t address, uint32_t value) {
   std::memcpy(base + address, &value, sizeof(value));
 }
 
+// KTHREAD +0x58 (Xenia: unk_58) as a running clock. DA3.Main's job workers spin before
+// they block (8451B6D8, DA3.Splash's 88C8A658): they note the current thread's +0x58,
+// spin, and block only once it has moved on by a limit (5000, 84BE7564). No guest code
+// writes it - the console's kernel must advance it - and the runtime left it 0, so
+// an idle worker never blocked: one big core spinning for good (simpleperf on the Fold,
+// 2026-12-17). A thread keeps it at the guest timebase's low word, refreshed every
+// millisecond for every guest thread, so the spin gives up within about a millisecond
+// whatever the console's unit. Test only (DAI_KTHREAD_CLOCK=1): with it DA3.Splash
+// hung at the EA logo (a Splash thread, 88DDFB40, spinning; 2026-12-17), so the unit
+// or the field's meaning is still wrong.
+std::mutex g_kthreads_mutex;
+std::vector<uint32_t> g_kthreads;
+
+void NoteKThreadForClock(uint8_t* base, uint32_t kthread) {
+  static const bool enabled = [] {
+    const char* v = std::getenv("DAI_KTHREAD_CLOCK");
+    return v && std::atoi(v) != 0;  // off by default: on, DA3.Splash hung at the EA logo
+  }();
+  if (!enabled) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_kthreads_mutex);
+  if (std::find(g_kthreads.begin(), g_kthreads.end(), kthread) == g_kthreads.end()) {
+    g_kthreads.push_back(kthread);
+  }
+  static bool started = false;
+  if (started) {
+    return;
+  }
+  started = true;
+  // DAI_KTHREAD_CLOCK_DELAY=<seconds>: the clock starts only that long after the first
+  // guest thread, so DA3.Splash (which hung with it) is done before it runs - a test of
+  // whether letting DA3.Main's idle workers block frees a core for the game (2026-12-19:
+  // a worker spins in 8451B6D8 ~90% of a big core while the main thread waits on jobs).
+  static const int delay_seconds = [] {
+    const char* v = std::getenv("DAI_KTHREAD_CLOCK_DELAY");
+    return v ? std::atoi(v) : 0;
+  }();
+  XELOGI("guest threads: KTHREAD +0x58 runs as a clock (DAI_KTHREAD_CLOCK), from {} s",
+         delay_seconds);
+  std::thread([base] {
+    std::vector<uint32_t> kthreads;
+    std::this_thread::sleep_for(std::chrono::seconds(delay_seconds));
+    XELOGI("guest threads: the KTHREAD +0x58 clock starts now");
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      {
+        std::lock_guard<std::mutex> lock(g_kthreads_mutex);
+        kthreads = g_kthreads;
+      }
+      const uint32_t now = uint32_t(GuestTimebase());
+      for (uint32_t kthread : kthreads) {
+        StoreBe32(base, kthread + 0x58, now);
+      }
+    }
+  }).detach();
+}
+
 // Fills a thread's block - PCR, KTHREAD, TLS - as the console's kernel would have.
 // Offsets are Xenia's X_KPCR / X_KTHREAD (kernel/xthread.h); only the fields the
 // title has been seen to read, plus what names the thread, are set.
@@ -200,6 +262,7 @@ void FillThreadBlock(uint8_t* base, uint32_t block, uint32_t stack_top, uint32_t
   base[kthread + 0x073] = 1;
   StoreBe32(base, kthread + 0x14C, thread_id);
   StoreBe32(base, kthread + 0x150, start_address);
+  NoteKThreadForClock(base, kthread);
   // TLS: the static block the executable's .tls section initialises, then the
   // KeTlsAlloc slots, zero. The copy comes from the loaded image.
   if (g_tls_raw_data_address && g_tls_raw_data_size) {
@@ -222,6 +285,7 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   if (!base) {
     return false;
   }
+  const bool block_given = block != 0;
   if (!block) {
     block = AllocateGuestThreadBlock();
     if (!block) {
@@ -232,7 +296,23 @@ bool AttachWithStack(const char* name, xe::Memory& memory, uint32_t stack_top,
   if (!thread_id) {
     thread_id = g_next_host_thread_id.fetch_add(4, std::memory_order_relaxed);
   }
+  // A block the creator handed out (ExCreateThread) may already say which hardware
+  // thread the title put the thread on: Frostbite creates its job threads suspended and
+  // calls KeSetAffinityThread before resuming them, which writes the PCR's current_cpu.
+  // FillThreadBlock clears the block, so that choice is kept across it - without this
+  // every job worker reads core 0 and shares core 0's per-core job data.
+  // WARDEN_KEEP_CURRENT_CPU=0 restores the old behaviour (a test switch).
+  const bool keep_cpu = block_given && [] {
+    const char* value = getenv("WARDEN_KEEP_CURRENT_CPU");
+    return !value || strcmp(value, "0") != 0;
+  }();
+  const uint8_t given_cpu = keep_cpu ? base[block + 0x10C] : 0;
   FillThreadBlock(base, block, stack_top, stack_size, thread_id, start_address);
+  if (given_cpu) {
+    base[block + 0x10C] = given_cpu;
+    XELOGI("guest thread {}: hardware thread {} kept from before it started",
+           name ? name : "?", given_cpu);
+  }
   t_pcr = block;
   t_kthread = block + kThreadBlockKThread;
   t_tls = block + kThreadBlockTls;
@@ -433,6 +513,7 @@ void CallEntryPoint(uint32_t entry_point, xe::Memory& memory) {
     return;
   }
   RegisterTitleThread();  // BUG-119: a suspension can hold it if it spins
+  StartThreadProfiler();  // DAI_PROFILE (a diagnostic): the main thread's hot functions
   PPCContext* ctx = CurrentGuestContext();
   if (!ctx) {
     XELOGE("no guest context after attaching");

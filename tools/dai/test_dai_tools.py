@@ -1675,6 +1675,10 @@ class DaiTools(unittest.TestCase):
         broken = vmx64(True)
         broken[2 * 40] = 0x39600000  # its li r11 steps break off at register 104
         patches.update(run(0x4800, broken))
+        # the C runtime's memset: its start, then its byte-store tail 0x88 bytes on
+        patches.update(run(0x4B00, [0x38050001, 0x7C0903A6, 0x60660000] + [0x60000000] * 31
+                           + [0x98860000, 0x4E400020, 0x98860001, 0x4E400020, 0x98860002,
+                              0x4E800020]))
 
         main_base = 0x83000000
         default, _ = build_xex(False, 2, self.ordinals, patches=patches)
@@ -1718,6 +1722,7 @@ class DaiTools(unittest.TestCase):
             self.assertIn("# savevmx_14_address = ?  # __savevmx_14: 2 candidates, pick one: "
                           "0x%08X, 0x%08X" % (base + 0x3500, base + 0x4400), text)
             self.assertIn('file_path = "../xex/%s.xex"' % name, text)
+            self.assertIn("    { address = 0x%08X, size = 0xA0 }, # memset" % (base + 0x4B00), text)
             self.assertIn('out_directory_path = "../ppc/%s"' % name, text)
             self.assertIn('switch_table_file_path = "%s_switch_tables.toml"' % name, text)
             self.assertIn("\nskip_lr = false\n", text)

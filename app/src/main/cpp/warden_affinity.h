@@ -45,6 +45,13 @@ class Affinity {
 
   // What the calling thread is allowed to run on, as reported back by the kernel
   // rather than as requested. Some vendors silently refuse sched_setaffinity.
+  // The performance cluster without the prime core, as detected (empty if detection
+  // failed). For game workers that should leave the prime core to the main thread.
+  const std::vector<int>& PerformanceCores() {
+    Detect();
+    return performance_;
+  }
+
   std::string DescribeCurrentThread() const;
   std::string Report();
 

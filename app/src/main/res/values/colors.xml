@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The game's own palette: parchment-on-iron with brass highlights. Used by the
+    <!-- DAI Mobile palette: Fade green on a dark night-sky slate, after the icon. Used by the
          launcher icon and the pre-Vulkan window background, so the first frame does
          not flash white before the renderer takes over. -->
-    <color name="warden_iron">#FF14110F</color>
-    <color name="warden_brass">#FFC9A227</color>
+    <color name="warden_iron">#FF0C161D</color>
+    <color name="warden_brass">#FF4FD08A</color>
     <color name="warden_blood">#FF6E1414</color>
 </resources>

@@ -118,8 +118,8 @@ public final class GameActivity extends Activity {
         // a frame to look at instead; until then, reading it off the handheld's screen
         // beats reading logcat on another machine.
         report = new TextView(this);
-        report.setTextColor(0xFFC9A227);
-        report.setBackgroundColor(0xC014110F);
+        report.setTextColor(0xFF4FD08A);
+        report.setBackgroundColor(0xC00C161D);
         report.setTextSize(11f);
         report.setPadding(24, 24, 24, 24);
         report.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -317,7 +317,10 @@ public final class GameActivity extends Activity {
      * the data is being extracted or asked for, the report is what shows that.
      */
     private void bootWhenReady() {
-        if (!bootWanted || guestBooted || bootPending) {
+        if (!bootWanted || guestBooted || bootPending || inquisitionPreparing) {
+            return;
+        }
+        if (GameData.isInquisition(this) && !GameData.inquisitionCode(this).isFile()) {
             return;
         }
         String gameData = GameData.destination(this).getAbsolutePath();
@@ -358,6 +361,7 @@ public final class GameActivity extends Activity {
                     touchControls.start();
                     photoOverlay.start();
                     watchBatterySaver();
+                    probeGameSettings();
                     // The report stays in logcat; what the surface shows is the game.
                     pollKeyboard();
                 } else {
@@ -525,6 +529,34 @@ public final class GameActivity extends Activity {
     /** PLAN 10.7: how the last session ended (LastExit), "" when as asked. */
     private String lastExit = "";
 
+    /**
+     * Inquisition speed (2026-12-29): what the phone offers of Android's own game settings,
+     * once, into the run's log - sustained performance mode, the game mode Android or the
+     * maker's game tools put the app in, the thermal state and headroom.
+     */
+    private void probeGameSettings() {
+        try {
+            PowerManager power = getSystemService(PowerManager.class);
+            String gameMode = "none";
+            android.app.GameManager games = getSystemService(android.app.GameManager.class);
+            if (games != null) {
+                int mode = games.getGameMode();
+                gameMode = mode == 0 ? "unsupported" : mode == 1 ? "standard"
+                        : mode == 2 ? "performance" : mode == 3 ? "battery"
+                        : mode == 4 ? "custom" : String.valueOf(mode);
+            }
+            NativeBridge.logNote("android game settings: sustained performance mode "
+                    + (power != null && power.isSustainedPerformanceModeSupported()
+                            ? "supported" : "not supported")
+                    + ", game mode " + gameMode
+                    + ", thermal status " + (power != null ? power.getCurrentThermalStatus() : -1)
+                    + ", headroom in 10 s " + (power != null ? power.getThermalHeadroom(10) : -1)
+                    + ", battery saver " + (power != null && power.isPowerSaveMode()));
+        } catch (RuntimeException e) {
+            NativeBridge.logNote("android game settings: probe failed: " + e);
+        }
+    }
+
     private void watchBatterySaver() {
         if (batterySaverReceiver != null) {
             return;
@@ -605,7 +637,7 @@ public final class GameActivity extends Activity {
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Quit Dragon Age: Origins?")
+                .setTitle("Quit Dragon Age: Inquisition?")
                 .setMessage("Progress since the last save will be lost.")
                 .setPositiveButton("Quit", (dialog, which) -> {
                     NativeBridge.requestQuit("the player quit (Back)");
@@ -853,6 +885,19 @@ public final class GameActivity extends Activity {
             wantUpdate = what == OptionsPanel.PICK_UPDATE;
             wantLossless = what == OptionsPanel.PICK_LOSSLESS;
             wantUltimate = what == OptionsPanel.PICK_ULTIMATE;
+            if (wantUltimate && GameData.isInquisition(GameActivity.this)) {
+                // Inquisition: a folder - every DLC package in it and under it, however
+                // the download laid them out (DA2 Mobile's way).
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+                            REQUEST_DLC_FOLDER);
+                } catch (Exception e) {
+                    Log.e(TAG, "no folder picker available", e);
+                    pickNote = "This device has no folder picker.";
+                    optionsPanel.setLaunchState(launchState());
+                }
+                return;
+            }
             try {
                 startActivityForResult(GameData.pickFilesIntent(), REQUEST_GAME_FILES);
             } catch (Exception e) {
@@ -1030,8 +1075,46 @@ public final class GameActivity extends Activity {
                     + ". Keep the device charging.";
         }
         state.ready = extracted && usableUpdate && codeReady;
+        if (GameData.isInquisition(this)) {
+            // Phase 3: copied from a computer - ready once the game code is in.
+            boolean code = GameData.inquisitionCode(this).isFile();
+            state.canBuild = false;
+            state.imageValue = "Copied";
+            state.imageDetail = "Dragon Age: Inquisition's files, copied into the app's folder"
+                    + " from a computer.";
+            state.updateValue = "Not needed";
+            state.updateDetail = "Inquisition needs no title update.";
+            state.buildValue = inquisitionPreparing ? "copying in" : code ? "Done" : "missing";
+            state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
+                    : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"
+                    + " files/gamecode/, then open the app again.";
+            state.ready = extracted && code && !inquisitionPreparing && !ultimateInstalling;
+            state.ultimateName = "DLC (folder)";
+            if (ultimateInstalling) {
+                long[] dlc = NativeBridge.dlcProgress();
+                long done = dlc != null && dlc.length > 1 ? dlc[0] : 0;
+                long total = dlc != null && dlc.length > 1 ? dlc[1] : 0;
+                state.ultimateValue = total > 0 ? "Installing " + done * 100 / total + "%"
+                        : "Looking…";
+                state.ultimateDetail = total > 0 ? String.format(java.util.Locale.ROOT,
+                        "Installing DLC: %.2f of %.2f GB.", done / 1e9, total / 1e9)
+                        : "Looking for packages in the folder…";
+            } else {
+                String dlcNote = pickNote.isEmpty() ? "" : pickNote + " ";
+                int inPlace = GameData.dlcCount(this);
+                state.ultimateValue = inPlace > 0 ? inPlace + " packages" : "Choose…";
+                state.ultimateDetail = dlcNote + "Optional: choose the folder holding your own"
+                        + " Xbox 360 Inquisition DLC (unzipped). Every package in it and"
+                        + " under it goes in beside the game's files; other files and other"
+                        + " games' packages are passed over.";
+            }
+            state.launchDetail = state.ready ? "Starts Dragon Age: Inquisition."
+                    : "Once the game's code is in (Build, below).";
+            state.status = state.ready ? "Ready" : "Setting up";
+            return state;
+        }
         if (state.ready) {
-            state.launchDetail = "Starts Dragon Age: Origins with the settings on the other tabs.";
+            state.launchDetail = "Starts Dragon Age: Inquisition with the settings on the other tabs.";
             state.status = "Ready";
         } else if (codeRunning || codeStarting) {
             state.launchDetail = "Once the game's code is made (Build, below).";
@@ -1236,7 +1319,7 @@ public final class GameActivity extends Activity {
         if (exit.startsWith("error:")) {
             ending = true;
             new android.app.AlertDialog.Builder(this)
-                    .setTitle("Dragon Age: Origins has to close")
+                    .setTitle("Dragon Age: Inquisition has to close")
                     .setMessage(exit.substring("error:".length()))
                     .setCancelable(false)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> endProcess())
@@ -1296,7 +1379,7 @@ public final class GameActivity extends Activity {
             handler.post(() -> {
                 working.dismiss();
                 String text = name != null
-                        ? "The report is in Downloads/Dragon Age Origins:\n\n" + name
+                        ? "The report is in Downloads/Dragon Age Inquisition:\n\n" + name
                                 + "\n\nSend it with a description of what happened - from a"
                                 + " file manager or a messenger. The game ends now."
                                 + (saved == 1 ? "" : saved == 0
@@ -1328,6 +1411,8 @@ public final class GameActivity extends Activity {
 
     /** Request code for the file picker; the only one this activity uses. */
     private static final int REQUEST_GAME_FILES = 1;
+    /** Inquisition: the folder holding the player's DLC (takeInquisitionDlc). */
+    private static final int REQUEST_DLC_FOLDER = 7;
     /** PLAN 10.12: the Mods page, while it picks a mod. */
     private ModsPage modsPage;
     /** PLAN 11.2: the Saves page while open (its import's file pick comes back here). */
@@ -1358,7 +1443,36 @@ public final class GameActivity extends Activity {
      *       picker if app storage does not already have one.</li>
      * </ol>
      */
+    /** Inquisition's copied folder is being readied (GameData.prepareInquisition). */
+    private volatile boolean inquisitionPreparing;
+
     private void setUpGameData() {
+        if (GameData.isInquisition(this)) {
+            // Phase 3 (docs/DAI-PLAN.md): Inquisition's files copied from a computer -
+            // no disc image to extract, no title update, no Build. The game code is
+            // copied in off the main thread (a few hundred MB), then the game can start.
+            appendReport("GAME DATA\n  Dragon Age: Inquisition, copied to\n    "
+                    + GameData.destination(this).getAbsolutePath() + "\n");
+            inquisitionPreparing = true;
+            new Thread(() -> {
+                String done = GameData.prepareInquisition(GameActivity.this);
+                handler.post(() -> {
+                    inquisitionPreparing = false;
+                    if (!done.isEmpty()) {
+                        appendReport(done);
+                    }
+                    if (!GameData.inquisitionCode(GameActivity.this).isFile()) {
+                        appendReport("  no game code: copy libdaigame.so into the app's"
+                                + " folder, files/gamecode/ (tools/dai/build_gamecode.py)\n");
+                    }
+                    if (optionsPanel != null && preLaunch) {
+                        optionsPanel.setLaunchState(launchState());
+                    }
+                    bootWhenReady();
+                });
+            }, "inquisition-prepare").start();
+            return;
+        }
         java.io.File target = GameData.destination(this);
         boolean extracted = NativeBridge.extractIsComplete(target.getAbsolutePath());
         boolean needImage = false;
@@ -1445,6 +1559,13 @@ public final class GameActivity extends Activity {
         if (requestCode == SavesPage.REQUEST_SAVE_ZIP) {
             if (savesPage != null) {
                 savesPage.onPicked(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            }
+            return;
+        }
+        if (requestCode == REQUEST_DLC_FOLDER) {
+            final Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (tree != null && !ultimateInstalling) {
+                takeInquisitionDlc(tree);
             }
             return;
         }
@@ -1554,6 +1675,68 @@ public final class GameActivity extends Activity {
      * (about 4.6 GB), the row showing the progress; the standalone disc's Awakening package,
      * if any, taken away after, disc 2's carrying the same add-in.
      */
+    /**
+     * Inquisition: every package in the chosen folder installed on a thread of its own,
+     * the row showing the progress. Other titles' packages and avatar items are passed
+     * over quietly; anything else is said by name.
+     */
+    private void takeInquisitionDlc(final Uri tree) {
+        ultimateInstalling = true;
+        pickNote = "";
+        optionsPanel.setLaunchState(launchState());
+        new Thread(() -> {
+            List<Uri> packages = GameData.packagesInTree(GameActivity.this, tree);
+            Log.i(TAG, "pre-launch: DAI DLC folder - " + packages.size() + " package(s)");
+            StringBuilder verdicts = new StringBuilder();
+            int passedOver = 0;
+            for (Uri uri : packages) {
+                String verdict = GameData.installDlc(GameActivity.this, uri);
+                Log.i(TAG, "pre-launch: DAI DLC - " + GameData.displayName(GameActivity.this,
+                        uri) + ": " + verdict);
+                if (verdict.endsWith("is not for this game.")
+                        || verdict.endsWith("is not downloadable content.")) {
+                    ++passedOver;
+                    continue;
+                }
+                if (verdict.contains("is a title update")) {
+                    // Inquisition's code is made from the disc's own executable: a title
+                    // update would need the code made again from it, on a computer.
+                    verdict = GameData.displayName(GameActivity.this, uri)
+                            + " is a title update: left out for now (the game's code is made"
+                            + " from the disc).";
+                }
+                verdicts.append(verdicts.length() > 0 ? " " : "").append(verdict);
+            }
+            if (packages.isEmpty()) {
+                verdicts.append("No Xbox 360 packages in that folder or under it.");
+            }
+            if (passedOver > 0) {
+                verdicts.append(" ").append(passedOver).append(" other package(s) passed over"
+                        + " (title updates, avatar items, other games).");
+            }
+            final String all = verdicts.toString().trim();
+            handler.post(() -> {
+                ultimateInstalling = false;
+                pickNote = all;
+                if (preLaunch) {
+                    optionsPanel.setLaunchState(launchState());
+                }
+            });
+        }, "dlc-install").start();
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!ultimateInstalling) {
+                    return;
+                }
+                if (preLaunch) {
+                    optionsPanel.setLaunchState(launchState());
+                }
+                handler.postDelayed(this, 500);
+            }
+        });
+    }
+
     private void takeUltimatePick(List<Uri> uris) {
         if (ultimateInstalling) {
             return;

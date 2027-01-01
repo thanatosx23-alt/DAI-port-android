@@ -40,7 +40,7 @@ final class DebugReport {
 
     private static final String TAG = "Warden";
     static final String OPTION = "debug-mode";
-    private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Origins";
+    private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Inquisition";
     /** Files in the files folder that are not markers: the game's data and the app's own. */
     private static final long MARKER_MAX_BYTES = 4096;
 
@@ -73,7 +73,7 @@ final class DebugReport {
         } catch (Exception e) {
             // The version is a nicety here.
         }
-        text.append("App: Dragon Age Origins Recomp Android Duo ").append(version)
+        text.append("App: DAI Mobile ").append(version)
                 .append(" (").append(code).append("), commit ").append(BuildConfig.GIT_COMMIT)
                 .append(", ").append(BuildConfig.DEBUG ? "debug" : "release").append(" build\n");
         text.append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
@@ -241,7 +241,7 @@ final class DebugReport {
         try (OutputStream raw = resolver.openOutputStream(uri);
              ZipOutputStream zip = new ZipOutputStream(raw)) {
             StringBuilder readme = new StringBuilder();
-            readme.append("Dragon Age Origins Recomp Android Duo - a bug report\n\n")
+            readme.append("DAI Mobile (Dragon Age: Inquisition) - a bug report\n\n")
                     .append(describe(context, filesDir))
                     .append("Made: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z",
                             Locale.ROOT).format(new Date())).append("\n\n")

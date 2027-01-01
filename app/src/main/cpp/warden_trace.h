@@ -17,6 +17,10 @@ extern "C" void warden_guest_trace_detail(uint32_t detail);
 
 namespace warden {
 
+// Sets the flag the game's prologue reads (warden_guest_trace_on) from Debugging Mode
+// and files/guest-trace; called at startup, after both are known.
+void StartGuestTraceSwitch();
+
 // The name the periodic `guest threads` report uses for the calling thread.
 void SetGuestTraceThreadName(const std::string& name);
 

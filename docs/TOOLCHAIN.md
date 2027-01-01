@@ -251,8 +251,10 @@ python tools/patch_xenonrecomp.py
 # 4. Build XenonRecomp with clang-cl against the winsysroot (setup_winsysroot.py
 #    --accept-license fetches it). The toolchain path must be absolute: CMake reads a
 #    relative one against the build and source trees, not the working directory.
+#    /DNOMINMAX: the DAI jump-table group calls std::max, which the Windows SDK's max
+#    macro breaks otherwise (PC rebuild, 2026-12-14).
 cmake -G Ninja -S third_party/XenonRecomp -B build/xenonrecomp -Wno-dev \
-  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=/DNOMINMAX \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/third_party/DAORecomp/cmake/clang-cl-xwin.cmake" \
   -DDAO_LLVM_BIN="C:/Program Files/LLVM/bin" \
   -DDAO_WINSYSROOT="$PWD/toolchain/winsysroot"

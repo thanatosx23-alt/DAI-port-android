@@ -54,9 +54,12 @@ namespace {
 
 }  // namespace
 
+extern "C" void warden_perf_hint_register_thread();
+
 namespace xe::dao_host {
 
 void AttachGuestThread(const char* name) {
+  warden_perf_hint_register_thread();  // Inquisition speed: ADPF hints
   // Real as of task 5.1. Allocates a PPCContext and a guest stack for this thread so
   // it can execute recompiled functions; idempotent, as the header promises.
   if (!warden::AttachGuestThreadForHost(name)) {

@@ -56,7 +56,7 @@ final class AboutPage {
         builder(activity).setTitle("About and licences")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
-                        text(activity, "Dragon Age Origins Recomp Android Duo", about(appVersion),
+                        text(activity, "DAI Mobile", about(appVersion),
                                 () -> show(activity, done));
                     } else {
                         Entry entry = entries.get(which - 1);
@@ -73,11 +73,11 @@ final class AboutPage {
         return "Version " + version
                 + (BuildConfig.RELEASE_NAME.isEmpty() ? "" : " - " + BuildConfig.RELEASE_NAME)
                 + ", commit " + BuildConfig.GIT_COMMIT + ".\n\n"
-                + "Dragon Age: Origins is BioWare's and Electronic Arts' game, and this app"
+                + "Dragon Age: Inquisition is BioWare's and Electronic Arts' game, and this app"
                 + " holds none of it. It plays the copy you own: the game's program is"
-                + " translated from your disc's executable and title update on this device,"
-                + " once, by the compiler the app carries, and the game's pictures, sounds"
-                + " and words are read from your disc image here. It is not made, endorsed"
+                + " translated from your disc's executables,"
+                + " and the game's pictures, sounds"
+                + " and words are read from your own copied disc files. It is not made, endorsed"
                 + " or supported by BioWare or Electronic Arts.\n\n"
                 + "The app has no online functions: it never connects to the internet.\n\n"
                 + "The app is free software under the GNU General Public License, version 3"

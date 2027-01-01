@@ -273,6 +273,17 @@ final class AppUpdate {
         return connection;
     }
 
+    /**
+     * Whether a release is this app's: the repository also holds DA2 Mobile's
+     * (da2-mobile-v...), which DAI Mobile offered as its own update (Gavin, 2027-01-01).
+     */
+    private static boolean ours(JSONObject release) {
+        boolean da2Tag = release.optString("tag_name").toLowerCase(java.util.Locale.ROOT)
+                .contains("da2");
+        boolean da2App = BuildConfig.APPLICATION_ID.contains("da2recompandroid");
+        return da2Tag == da2App;
+    }
+
     private void read(String json) throws Exception {
         JSONArray releases = new JSONArray(json);
         JSONObject newest = null;
@@ -283,7 +294,7 @@ final class AppUpdate {
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.getJSONObject(i);
             int[] number = parse(release.optString("tag_name"));
-            if (!release.optBoolean("draft") && number != null
+            if (!release.optBoolean("draft") && number != null && ours(release)
                     && compare(number, newestVersion) > 0) {
                 newest = release;
                 newestVersion = number;
@@ -300,7 +311,8 @@ final class AppUpdate {
         for (int i = 0; i < releases.length(); i++) {
             JSONObject release = releases.getJSONObject(i);
             int[] number = parse(release.optString("tag_name"));
-            if (!release.optBoolean("draft") && number != null && compare(number, current) > 0
+            if (!release.optBoolean("draft") && number != null && ours(release)
+                    && compare(number, current) > 0
                     && compare(number, newestVersion) <= 0) {
                 newer.add(release);
             }

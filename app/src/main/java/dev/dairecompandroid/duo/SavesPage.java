@@ -49,10 +49,17 @@ final class SavesPage {
     static final int REQUEST_SAVE_ZIP = 43;
 
     private static final String TAG = "Warden";
-    private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Origins";
+    private static final String FOLDER = Environment.DIRECTORY_DOWNLOADS + "/Dragon Age Inquisition";
     private static final Pattern SLOT = Pattern.compile("^(0x[0-9a-fA-F]+)_(\\d+)_([ua])!(\\d+)$");
     private static final byte[] SAVE_MAGIC = "GFF V4.0X360SAVE".getBytes(StandardCharsets.US_ASCII);
     private static final long MAX_IMPORT = 2L << 30;
+    /**
+     * Inquisition's saves (the owner, 2026-12-22): a folder in content/00000001 named for the
+     * save's one file - DAISAVE + AUTO, TIME, CHAP or Unnn + an 8-digit profile hash + .DAS -
+     * holding that file. Origins' Saves/savegame.das layout does not apply to them.
+     */
+    private static final Pattern DAI_SAVE =
+            Pattern.compile("^(DAISAVE)([A-Z]{4}|U\\d{3})([0-9A-F]{8})\\.DAS$", Pattern.CASE_INSENSITIVE);
 
     private final Activity activity;
     private final File filesDir;
@@ -80,7 +87,8 @@ final class SavesPage {
         if (folders != null) {
             for (File folder : folders) {
                 if (folder.isDirectory() && !folder.getName().startsWith(".")
-                        && new File(folder, "Saves/savegame.met").isFile()) {
+                        && (new File(folder, "Saves/savegame.met").isFile()
+                                || isInquisitionSave(folder))) {
                     saves.add(folder);
                 }
             }
@@ -89,12 +97,47 @@ final class SavesPage {
         return saves;
     }
 
+    /** An Inquisition save: its folder so named, holding the file of the same name. */
+    static boolean isInquisitionSave(File folder) {
+        return DAI_SAVE.matcher(folder.getName()).matches()
+                && new File(folder, folder.getName()).isFile();
+    }
+
     private static long time(File save) {
+        if (isInquisitionSave(save)) {
+            return new File(save, save.getName()).lastModified();
+        }
         return new File(save, "Saves/savegame.das").lastModified();
     }
 
     private static String label(File save) {
+        if (isInquisitionSave(save)) {
+            return inquisitionLabel(save.getName(), time(save));
+        }
         return SaveRestore.label(new File(save, "Saves/savegame.met"), time(save));
+    }
+
+    /** "Manual save 3", "Autosave", "Quicksave", "Chapter save", with its date. */
+    static String inquisitionLabel(String name, long time) {
+        Matcher m = DAI_SAVE.matcher(name);
+        String kind = "A save";
+        if (m.matches()) {
+            String k = m.group(2).toUpperCase(Locale.ROOT);
+            if (k.startsWith("U")) {
+                kind = "Manual save " + Integer.parseInt(k.substring(1));
+            } else if (k.equals("AUTO")) {
+                kind = "Autosave";
+            } else if (k.equals("TIME")) {
+                kind = "Timed save";
+            } else if (k.equals("CHAP")) {
+                kind = "Chapter save";
+            } else {
+                kind = k;
+            }
+            kind += " (" + m.group(3).toUpperCase(Locale.ROOT) + ")";
+        }
+        return kind + " - "
+                + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date(time));
     }
 
     /** The page. */
@@ -176,7 +219,7 @@ final class SavesPage {
             boolean ok = write(saves, name);
             ui.post(() -> {
                 working.dismiss();
-                message(ok ? "Saved to Downloads/Dragon Age Origins:\n\n" + name
+                message(ok ? "Saved to Downloads/Dragon Age Inquisition:\n\n" + name
                                 + "\n\n" + (saves.size() == 1 ? "1 save." : saves.size() + " saves.")
                                 + " Import it on another device with this page."
                         : "The export could not be written (is the storage full?).", this::show);
@@ -298,9 +341,10 @@ final class SavesPage {
                     message("Not imported: " + failure, this::show);
                 } else if (found.isEmpty()) {
                     deleteTree(work);
-                    message("No Dragon Age: Origins save for the Xbox 360 was found in it. (A"
-                            + " save's folder holds Saves/savegame.das; PC saves cannot be"
-                            + " used.)", this::show);
+                    message("No Dragon Age: Inquisition save for the Xbox 360 was found in"
+                            + " it. (A save is a folder named like DAISAVEU001xxxxxxxx.DAS"
+                            + " holding the file of the same name; PC saves cannot be used.)",
+                            this::show);
                 } else {
                     importNext(found, 0, 0, work);
                 }
@@ -346,6 +390,16 @@ final class SavesPage {
 
     /** Every folder in the import holding a save of this game (Saves/savegame.das so headed). */
     private static void find(File root, File dir, List<Found> found) {
+        if (isInquisitionSave(dir)) {
+            Found f = new Found();
+            f.folder = dir;
+            f.name = dir.getName().toUpperCase(Locale.ROOT);
+            File display = new File(dir.getParentFile(), dir.getName() + ".name");
+            f.display = display.isFile() ? display : null;
+            f.label = inquisitionLabel(dir.getName(), new File(dir, dir.getName()).lastModified());
+            found.add(f);
+            return;
+        }
         File das = new File(dir, "Saves/savegame.das");
         if (das.isFile() && isThisGamesSave(das)) {
             Found f = new Found();
@@ -389,7 +443,8 @@ final class SavesPage {
             return;
         }
         Found f = found.get(index);
-        String name = f.name != null && SLOT.matcher(f.name).matches() ? f.name : null;
+        String name = f.name != null && (SLOT.matcher(f.name).matches()
+                || DAI_SAVE.matcher(f.name).matches()) ? f.name : null;
         File existing = name != null ? new File(savesDir(), name) : null;
         if (existing == null || !existing.exists()) {
             boolean ok = put(f, name != null ? name : freeSlot(null), false);
@@ -416,6 +471,17 @@ final class SavesPage {
      * highest), or a new one when the import names none.
      */
     private String freeSlot(String like) {
+        Matcher dai = like != null ? DAI_SAVE.matcher(like) : null;
+        if (dai != null && dai.matches()) {
+            // Inquisition: the first free manual slot for the same profile.
+            for (int n = 1; n < 1000; n++) {
+                String candidate = String.format(Locale.ROOT, "DAISAVEU%03d%s.DAS", n,
+                        dai.group(3).toUpperCase(Locale.ROOT));
+                if (!new File(savesDir(), candidate).exists()) {
+                    return candidate;
+                }
+            }
+        }
         String character = "0x10000000";
         if (like != null) {
             Matcher m = SLOT.matcher(like);
@@ -455,6 +521,10 @@ final class SavesPage {
                 }
             }
             copyTree(f.folder, target);
+            if (isInquisitionSave(f.folder) && !f.folder.getName().equals(name)) {
+                // Into another slot: the file inside is named for its folder.
+                new File(target, f.folder.getName()).renameTo(new File(target, name));
+            }
             byte[] display = new byte[256];
             if (f.display != null) {
                 try (InputStream in = new FileInputStream(f.display)) {

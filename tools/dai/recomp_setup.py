@@ -204,6 +204,39 @@ def find_jumps(image, base):
     return found
 
 
+def _is_bdzlr(word):
+    """bclr with BO "decrement ctr, branch if zero" (18, 19, 26 or 27 with the hints)."""
+    return word & 0xFC1FFFFF == 0x4C000020 and (word >> 21) & 31 in (18, 19, 26, 27)
+
+
+def find_memsets(image, base):
+    """[(address, size)] of the C runtime's memset: XenonRecomp ends a function at its
+    first conditional return when nothing branches past it, and this memset ends
+    "stb r4,0(r6); bdzlr; stb r4,1(r6); bdzlr; stb r4,2(r6); blr" - so its last two
+    byte stores became separate functions nothing calls, and every memset whose tail
+    after word alignment is 2 or 3 bytes left 1-2 bytes unwritten (Dragon Age II's
+    sound engine crashed on a bitmap byte left holding an allocator link). Found by its
+    start (addi r0,r5,1; mtctr r0; ori r6,r3,0) and that tail; the size goes in the
+    TOML's functions list."""
+    start = struct.pack(">3I", 0x38050001, 0x7C0903A6, 0x60660000)
+    found = []
+    for _n, rva, size, is_code in sections(image):
+        if not is_code:
+            continue
+        hi = min(rva + size, len(image))
+        at = image.find(start, rva, hi)
+        while at >= 0:
+            # the tail within 0x100 bytes: stb r4,0(r6) / bdzlr / stb 1 / bdzlr / stb 2 / blr
+            for end in range(at + 12, min(at + 0x100, hi - 20), 4):
+                w = struct.unpack_from(">6I", image, end)
+                if (w[0] == 0x98860000 and w[2] == 0x98860001 and w[4] == 0x98860002
+                        and w[5] == 0x4E800020 and _is_bdzlr(w[1]) and _is_bdzlr(w[3])):
+                    found.append((base + at, end + 24 - at))
+                    break
+            at = image.find(start, at + 4, hi)
+    return found
+
+
 # ------------------------------------------------------------------ extract
 
 def sha1(data):
@@ -293,7 +326,8 @@ def stem(name):
     return name[:-4] if name.lower().endswith(".xex") else name
 
 
-def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1), jumps=None):
+def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1), jumps=None,
+             memsets=()):
     jumps = jumps or {}
     rel = lambda p: os.path.relpath(p, config_dir).replace(os.sep, "/")  # noqa: E731
     lines = [
@@ -335,6 +369,12 @@ def toml_for(module, helpers, config_dir, xex_path, out_dir, kinds=(1, 1), jumps
             lines.append("# %s = ?  # %d candidates: %s" % (key, len(addrs), ", ".join("0x%08X" % x for x in addrs)))
         else:
             lines.append("# %s: none - the module has no %s" % (key, key.split("_")[0]))
+    if memsets:
+        lines += ["", "# The C runtime's memset with its whole tail (find_memsets): left to itself"
+                  " XenonRecomp", "# stops at the first bdzlr and drops the last byte stores.",
+                  "functions = ["]
+        lines += ["    { address = 0x%08X, size = 0x%X }, # memset" % m for m in memsets]
+        lines.append("]")
     lines += [
         "",
         "invalid_instructions = [",
@@ -363,9 +403,11 @@ def cmd_config(a):
         helpers = find_helpers(image, base)
         kinds = code_kinds(image)
         jumps = find_jumps(image, base)
+        memsets = find_memsets(image, base)
         out_dir = a.work / "ppc" / stem(module["name"])
         path = config_dir / ("%s.toml" % stem(module["name"]))
-        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir, kinds, jumps))
+        path.write_text(toml_for(module, helpers, config_dir, xex_path, out_dir, kinds, jumps,
+                                 memsets))
         unresolved = [n for k, n, _w in HELPERS if len(helpers[k]) != 1
                       and not ("fpr" in k and kinds[0] == 0)
                       and not ("vmx" in k and kinds[1] == 0)]
