@@ -167,7 +167,8 @@ final class NativeBridge {
      *
      * @return what happened, in words for the launch screen
      */
-    static native String installDlc(int fd, String contentDir, String titleUpdatePath);
+    static native String installDlc(int fd, String contentDir, String titleUpdatePath,
+            int titleId);
 
     /**
      * PLAN 12.5: the title update package's default.xexp written to {@code outPath}, for

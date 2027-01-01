@@ -123,6 +123,8 @@ final class OptionsPanel {
         String losslessDetail = "";
         String ultimateValue = "";
         String ultimateDetail = "";
+        /** Inquisition: the row's name (its DLC folder); empty hides the row. */
+        String ultimateName = "";
         /** The header's words on the right. */
         String status = "";
     }
@@ -748,8 +750,9 @@ final class OptionsPanel {
                 || (row == RELEASES_ROW && (!preLaunch || BuildConfig.SOURCE_URL.isEmpty()))
                 || (row == photoRow && preLaunch)
                 || (row == exportRow && (preLaunch || !host.debugMode()))
-                // Origins' Ultimate Edition disc 2: Inquisition has none (Gavin, 2026-12-19).
-                || row == ULTIMATE_ROW;
+                // Origins' Ultimate Edition disc 2: Inquisition has none (Gavin, 2026-12-19);
+                // the row is Inquisition's DLC folder instead (2027-01-01).
+                || (row == ULTIMATE_ROW && launch.ultimateName.isEmpty());
     }
 
     private void select(int row) {
@@ -1045,6 +1048,9 @@ final class OptionsPanel {
         values[UPDATE_ROW].setText(launch.updateValue);
         values[LOSSLESS_ROW].setText(launch.losslessValue);
         values[ULTIMATE_ROW].setText(launch.ultimateValue);
+        if (!launch.ultimateName.isEmpty()) {
+            names[ULTIMATE_ROW].setText(launch.ultimateName);
+        }
         values[RELEASES_ROW].setText("");
         values[RESTORE_ROW].setText("");
         values[MODS_ROW].setText("");

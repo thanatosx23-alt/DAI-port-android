@@ -885,6 +885,19 @@ public final class GameActivity extends Activity {
             wantUpdate = what == OptionsPanel.PICK_UPDATE;
             wantLossless = what == OptionsPanel.PICK_LOSSLESS;
             wantUltimate = what == OptionsPanel.PICK_ULTIMATE;
+            if (wantUltimate && GameData.isInquisition(GameActivity.this)) {
+                // Inquisition: a folder - every DLC package in it and under it, however
+                // the download laid them out (DA2 Mobile's way).
+                try {
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),
+                            REQUEST_DLC_FOLDER);
+                } catch (Exception e) {
+                    Log.e(TAG, "no folder picker available", e);
+                    pickNote = "This device has no folder picker.";
+                    optionsPanel.setLaunchState(launchState());
+                }
+                return;
+            }
             try {
                 startActivityForResult(GameData.pickFilesIntent(), REQUEST_GAME_FILES);
             } catch (Exception e) {
@@ -1075,7 +1088,25 @@ public final class GameActivity extends Activity {
             state.buildDetail = code ? "The game's code (libdaigame.so), built on a computer."
                     : "Copy libdaigame.so (tools/dai/build_gamecode.py) into the app's folder,"
                     + " files/gamecode/, then open the app again.";
-            state.ready = extracted && code && !inquisitionPreparing;
+            state.ready = extracted && code && !inquisitionPreparing && !ultimateInstalling;
+            state.ultimateName = "DLC (folder)";
+            if (ultimateInstalling) {
+                long[] dlc = NativeBridge.dlcProgress();
+                long done = dlc != null && dlc.length > 1 ? dlc[0] : 0;
+                long total = dlc != null && dlc.length > 1 ? dlc[1] : 0;
+                state.ultimateValue = total > 0 ? "Installing " + done * 100 / total + "%"
+                        : "Looking…";
+                state.ultimateDetail = total > 0 ? String.format(java.util.Locale.ROOT,
+                        "Installing DLC: %.2f of %.2f GB.", done / 1e9, total / 1e9)
+                        : "Looking for packages in the folder…";
+            } else {
+                String dlcNote = pickNote.isEmpty() ? "" : pickNote + " ";
+                state.ultimateValue = "Choose…";
+                state.ultimateDetail = dlcNote + "Optional: choose the folder holding your own"
+                        + " Xbox 360 Inquisition DLC (unzipped). Every package in it and"
+                        + " under it goes in beside the game's files; other files and other"
+                        + " games' packages are passed over.";
+            }
             state.launchDetail = state.ready ? "Starts Dragon Age: Inquisition."
                     : "Once the game's code is in (Build, below).";
             state.status = state.ready ? "Ready" : "Setting up";
@@ -1379,6 +1410,8 @@ public final class GameActivity extends Activity {
 
     /** Request code for the file picker; the only one this activity uses. */
     private static final int REQUEST_GAME_FILES = 1;
+    /** Inquisition: the folder holding the player's DLC (takeInquisitionDlc). */
+    private static final int REQUEST_DLC_FOLDER = 7;
     /** PLAN 10.12: the Mods page, while it picks a mod. */
     private ModsPage modsPage;
     /** PLAN 11.2: the Saves page while open (its import's file pick comes back here). */
@@ -1528,6 +1561,13 @@ public final class GameActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQUEST_DLC_FOLDER) {
+            final Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            if (tree != null && !ultimateInstalling) {
+                takeInquisitionDlc(tree);
+            }
+            return;
+        }
         if (requestCode != REQUEST_GAME_FILES) {
             return;
         }
@@ -1634,6 +1674,68 @@ public final class GameActivity extends Activity {
      * (about 4.6 GB), the row showing the progress; the standalone disc's Awakening package,
      * if any, taken away after, disc 2's carrying the same add-in.
      */
+    /**
+     * Inquisition: every package in the chosen folder installed on a thread of its own,
+     * the row showing the progress. Other titles' packages and avatar items are passed
+     * over quietly; anything else is said by name.
+     */
+    private void takeInquisitionDlc(final Uri tree) {
+        ultimateInstalling = true;
+        pickNote = "";
+        optionsPanel.setLaunchState(launchState());
+        new Thread(() -> {
+            List<Uri> packages = GameData.packagesInTree(GameActivity.this, tree);
+            Log.i(TAG, "pre-launch: DAI DLC folder - " + packages.size() + " package(s)");
+            StringBuilder verdicts = new StringBuilder();
+            int passedOver = 0;
+            for (Uri uri : packages) {
+                String verdict = GameData.installDlc(GameActivity.this, uri);
+                Log.i(TAG, "pre-launch: DAI DLC - " + GameData.displayName(GameActivity.this,
+                        uri) + ": " + verdict);
+                if (verdict.endsWith("is not for this game.")
+                        || verdict.endsWith("is not downloadable content.")) {
+                    ++passedOver;
+                    continue;
+                }
+                if (verdict.contains("is a title update")) {
+                    // Inquisition's code is made from the disc's own executable: a title
+                    // update would need the code made again from it, on a computer.
+                    verdict = GameData.displayName(GameActivity.this, uri)
+                            + " is a title update: left out for now (the game's code is made"
+                            + " from the disc).";
+                }
+                verdicts.append(verdicts.length() > 0 ? " " : "").append(verdict);
+            }
+            if (packages.isEmpty()) {
+                verdicts.append("No Xbox 360 packages in that folder or under it.");
+            }
+            if (passedOver > 0) {
+                verdicts.append(" ").append(passedOver).append(" other package(s) passed over"
+                        + " (title updates, avatar items, other games).");
+            }
+            final String all = verdicts.toString().trim();
+            handler.post(() -> {
+                ultimateInstalling = false;
+                pickNote = all;
+                if (preLaunch) {
+                    optionsPanel.setLaunchState(launchState());
+                }
+            });
+        }, "dlc-install").start();
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!ultimateInstalling) {
+                    return;
+                }
+                if (preLaunch) {
+                    optionsPanel.setLaunchState(launchState());
+                }
+                handler.postDelayed(this, 500);
+            }
+        });
+    }
+
     private void takeUltimatePick(List<Uri> uris) {
         if (ultimateInstalling) {
             return;

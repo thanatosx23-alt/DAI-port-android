@@ -62,6 +62,8 @@ final class GameData {
 
     /** Dragon Age: Origins, as the STFS header and the XEX2 header both record it. */
     private static final int TITLE_ID = 0x454108C0;
+    /** Dragon Age: Inquisition, as its disc's XEX2 header and its DLC packages record it. */
+    static final int DAI_TITLE_ID = 0x45410997;
     /** STFS content type for a title update. */
     private static final int CONTENT_TITLE_UPDATE = 0x000B0000;
     private static final int STFS_CONTENT_TYPE = 0x344;
@@ -672,6 +674,80 @@ final class GameData {
         return new File(context.getFilesDir(), "content/00000002");
     }
 
+    /**
+     * Inquisition's downloadable content: the shared folder's content/00000002/, beside
+     * gamedata/, which the runtime mounts (warden_runtime.cc, WARDEN_PACKAGES_DIR) - where
+     * the disc's install packages already are.
+     */
+    static File inquisitionDlcFolder(Context context) {
+        return new File(context.getExternalFilesDir(null), "content/00000002");
+    }
+
+    /** The display name of a picked document, for the launcher's words; "a file" if none. */
+    static String displayName(Context context, Uri uri) {
+        try (Cursor cursor = context.getContentResolver().query(uri,
+                new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) {
+                return cursor.getString(0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "no name for " + uri + ": " + e.getMessage());
+        }
+        return "a file";
+    }
+
+    /**
+     * Every Xbox 360 package (LIVE, PIRS or CON) in a chosen folder and the folders under
+     * it, however a download laid them out. Only each file's first four bytes are read.
+     * From DA2 Mobile (0.3.7).
+     */
+    static List<Uri> packagesInTree(Context context, Uri tree) {
+        List<Uri> found = new ArrayList<>();
+        ContentResolver resolver = context.getContentResolver();
+        List<String> pending = new ArrayList<>();
+        pending.add(DocumentsContract.getTreeDocumentId(tree));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < 20000) {
+            String parent = pending.remove(pending.size() - 1);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+            try (Cursor cursor = resolver.query(children, new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+                if (cursor == null) {
+                    continue;
+                }
+                while (cursor.moveToNext()) {
+                    ++visited;
+                    String id = cursor.getString(0);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1))) {
+                        pending.add(id);
+                        continue;
+                    }
+                    if (cursor.getLong(2) < 0x1800) {
+                        continue;
+                    }
+                    Uri file = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                    byte[] magic = new byte[4];
+                    try (InputStream in = resolver.openInputStream(file)) {
+                        if (in == null || in.read(magic) != 4) {
+                            continue;
+                        }
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    String tag = new String(magic, StandardCharsets.US_ASCII);
+                    if (tag.equals("LIVE") || tag.equals("PIRS") || tag.equals("CON ")) {
+                        found.add(file);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "cannot list " + parent + ": " + e.getMessage());
+            }
+        }
+        return found;
+    }
+
     /** PLAN 10.10: a picked package, or a disc image holding packages, installed. */
     static String installDlc(Context context, Uri uri) {
         try {
@@ -680,9 +756,15 @@ final class GameData {
             if (descriptor == null) {
                 return "A file could not be opened.";
             }
+            if (isInquisition(context)) {
+                File folder = inquisitionDlcFolder(context);
+                folder.mkdirs();
+                return NativeBridge.installDlc(descriptor.detachFd(), folder.getAbsolutePath(),
+                        "", DAI_TITLE_ID);
+            }
             return NativeBridge.installDlc(descriptor.detachFd(),
                     dlcFolder(context).getAbsolutePath(),
-                    disc2TitleUpdate(context).getAbsolutePath());
+                    disc2TitleUpdate(context).getAbsolutePath(), TITLE_ID);
         } catch (Exception e) {
             Log.e(TAG, "cannot open " + uri, e);
             return "A file could not be opened.";
@@ -694,7 +776,8 @@ final class GameData {
      * installed from mods (mod-&lt;id&gt;, PLAN 10.19), which the Mods page lists.
      */
     static int dlcCount(Context context) {
-        File[] entries = dlcFolder(context).listFiles();
+        File[] entries = (isInquisition(context) ? inquisitionDlcFolder(context)
+                : dlcFolder(context)).listFiles();
         int count = 0;
         if (entries != null) {
             for (File entry : entries) {
