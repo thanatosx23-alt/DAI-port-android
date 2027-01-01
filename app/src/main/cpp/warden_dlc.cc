@@ -41,6 +41,9 @@ namespace fs = std::filesystem;
 // Origins, and its disc (the En/Es/It press): its title update is the one taken.
 constexpr uint32_t kOriginsTitleId = 0x454108C0;
 constexpr uint32_t kMediaId = 0x186A1115;
+// Dragon Age: Inquisition: its title update is unpacked whole into the update folder
+// (the .xexp code patches, for making the game's code again on a computer, and its data).
+constexpr uint32_t kInquisitionTitleId = 0x45410997;
 constexpr uint32_t kContentMarketplace = 0x00000002;
 constexpr uint32_t kContentInstaller = 0x000B0000;
 // The display name as the game keeps it: 128 UTF-16 code units.
@@ -128,6 +131,49 @@ void InstallPackage(const Stfs::ReadAt& read_at, uint64_t size, const std::strin
     if (!in_disc) {
       outcome.lines.push_back(name + " is not for this game.");
     }
+    return;
+  }
+  if (package.content_type() == kContentInstaller && title_id == kInquisitionTitleId &&
+      !title_update_path.empty()) {
+    // Unpacked beside, then put in place whole: a half-unpacked update is never used.
+    std::error_code ec;
+    const std::string work = title_update_path + ".installing";
+    fs::remove_all(work, ec);
+    std::vector<uint8_t> data;
+    uint64_t bytes = 0;
+    for (const Stfs::File& file : package.files()) {
+      data.clear();
+      const std::string path = work + "/" + file.path;
+      fs::create_directories(fs::path(path).parent_path(), ec);
+      if (!package.ReadFile(file, data) || !WriteAll(path, data.data(), data.size())) {
+        fs::remove_all(work, ec);
+        outcome.lines.push_back("Could not unpack " + name + ".");
+        return;
+      }
+      g_done += file.size;
+      bytes += file.size;
+      const std::string lower = [&] {
+        std::string l = file.path;
+        std::transform(l.begin(), l.end(), l.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
+        return l;
+      }();
+      if (lower.size() > 5 && lower.compare(lower.size() - 5, 5, ".xexp") == 0) {
+        XELOGI("DLC: title update code patch {} ({} bytes)", file.path, file.size);
+      }
+    }
+    fs::remove_all(title_update_path, ec);
+    fs::rename(work, title_update_path, ec);
+    if (ec) {
+      fs::remove_all(work, ec);
+      outcome.lines.push_back("Could not put " + name + " in place.");
+      return;
+    }
+    XELOGI("DLC: Inquisition title update {} (media {:08X}, {} files, {} bytes) unpacked to {}",
+           name, package.media_id(), package.files().size(), bytes, title_update_path);
+    outcome.lines.push_back("Title update unpacked: " + name + " (kept aside until the game's"
+                            " code is made from it).");
+    ++outcome.installed;
     return;
   }
   if (package.content_type() == kContentInstaller) {
@@ -231,7 +277,11 @@ std::string Install(int fd, const std::string& content_dir,
   char magic[4] = {};
   if (size >= 4 && read_fd(0, magic, 4) && IsPackageMagic(magic)) {
     g_total = size;
-    InstallPackage(read_fd, size, "The package", title_id, content_dir, false, "", outcome);
+    // A package of its own: Inquisition's title update is taken from one (Origins' only
+    // from inside disc 2's image).
+    InstallPackage(read_fd, size, "The package", title_id, content_dir, false,
+                   title_id == kInquisitionTitleId ? title_update_path : std::string(),
+                   outcome);
     g_done = size;
   } else {
     // A disc image: every Live package in it (Ultimate Edition's disc 2).

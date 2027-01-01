@@ -679,6 +679,14 @@ final class GameData {
      * gamedata/, which the runtime mounts (warden_runtime.cc, WARDEN_PACKAGES_DIR) - where
      * the disc's install packages already are.
      */
+    /**
+     * Inquisition's title update, unpacked whole: kept aside (nothing mounts it) until the
+     * game's code is made from its .xexp patches on a computer.
+     */
+    static File inquisitionUpdate(Context context) {
+        return new File(context.getExternalFilesDir(null), "update");
+    }
+
     static File inquisitionDlcFolder(Context context) {
         return new File(context.getExternalFilesDir(null), "content/00000002");
     }
@@ -760,7 +768,7 @@ final class GameData {
                 File folder = inquisitionDlcFolder(context);
                 folder.mkdirs();
                 return NativeBridge.installDlc(descriptor.detachFd(), folder.getAbsolutePath(),
-                        "", DAI_TITLE_ID);
+                        inquisitionUpdate(context).getAbsolutePath(), DAI_TITLE_ID);
             }
             return NativeBridge.installDlc(descriptor.detachFd(),
                     dlcFolder(context).getAbsolutePath(),

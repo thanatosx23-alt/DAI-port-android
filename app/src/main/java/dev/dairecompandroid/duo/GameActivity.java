@@ -1698,13 +1698,6 @@ public final class GameActivity extends Activity {
                     ++passedOver;
                     continue;
                 }
-                if (verdict.contains("is a title update")) {
-                    // Inquisition's code is made from the disc's own executable: a title
-                    // update would need the code made again from it, on a computer.
-                    verdict = GameData.displayName(GameActivity.this, uri)
-                            + " is a title update: left out for now (the game's code is made"
-                            + " from the disc).";
-                }
                 verdicts.append(verdicts.length() > 0 ? " " : "").append(verdict);
             }
             if (packages.isEmpty()) {
